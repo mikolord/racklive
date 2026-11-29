@@ -238,3 +238,26 @@ function SessionPolicyCard() {
       <Field label="Не спрашивать второй фактор на запомненном устройстве" hint="После этого срока без входа с него — снова код.">{opt('trustDays', [30, 90, 180], d => d + ' дн.')}</Field>
     </div></Card>;
 }
+
+
+function ApiKeysCard() {
+  const toast = useToast(); const confirm = useConfirm();
+  const [list, setList] = useState(null); const [name, setName] = useState(''); const [created, setCreated] = useState(''); const [busy, setBusy] = useState(false);
+  const load = async () => { try { setList((await api('/api/keys/list', { method: 'POST' })).keys); } catch (e) { toast(e.message, true); } };
+  useEffect(() => { load(); }, []);
+  const create = async () => {
+    setBusy(true); try { const r = await api('/api/keys/create', { method: 'POST', body: { name } }); setCreated(r.key); setName(''); await load(); }
+    catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  };
+  const revoke = async k => {
+    if (!await confirm(`Отозвать ключ «${k.name}»? Он сразу перестанет работать.`, { danger: true, ok: 'Отозвать' })) return;
+    try { await api('/api/keys/revoke', { method: 'POST', body: { id: k.id } }); toast('Ключ отозван'); await load(); } catch (e) { toast(e.message, true); }
+  };
+  return <Card title="API-ключи">
+    <div className="dim" style={{ fontSize: 13.5, marginBottom: 12 }}>Ключ даёт полный доступ администратора через API. Выдавай отдельный ключ каждому агенту и отзывай, когда доступ больше не нужен.</div>
+    <div className="row wrap" style={{ gap: 8 }}><input className="input grow" maxLength={80} placeholder="Название, например «Агент»" value={name} onChange={e => setName(e.target.value)} /><Btn kind="primary" disabled={!name.trim() || busy || !!created} onClick={create}>Создать ключ</Btn></div>
+    {created ? <div className="device-setup-note" style={{ marginTop: 12 }}><b>Скопируй ключ сейчас</b><div className="dim" style={{ fontSize: 13 }}>Он показывается только один раз. Передавай его по защищённому каналу.</div><code style={{ display: 'block', overflowWrap: 'anywhere', margin: '10px 0', userSelect: 'all' }}>{created}</code><div className="row wrap" style={{ gap: 8 }}><Btn icon="copy" onClick={() => copyText(created) ? toast('Скопировано') : toast('Не получилось скопировать', true)}>Скопировать</Btn><Btn onClick={() => setCreated('')}>Готово</Btn></div></div> : null}
+    <div className="dim3" style={{ fontSize: 12.5, marginTop: 12 }}>В запросах: Authorization: Bearer КЛЮЧ. Используй HTTPS при доступе через интернет.</div>
+    {!list ? <div className="dim" style={{ marginTop: 12 }}>Загружаю…</div> : !list.length ? <div className="dim" style={{ marginTop: 12 }}>Ключей пока нет.</div> : <div className="list" style={{ marginTop: 12 }}>{list.map(k => <div className="row" key={k.id} style={{ gap: 10, padding: '10px 0' }}><div className="grow" style={{ minWidth: 0 }}><b>{k.name}</b><div className="dim3" style={{ fontSize: 12 }}>Создан {new Date(k.created * 1000).toLocaleDateString('ru-RU')} · {k.last ? 'использовался ' + new Date(k.last * 1000).toLocaleString('ru-RU') : 'ещё не использовался'}</div></div><Btn size="sm" icon="trash" onClick={() => revoke(k)}>Отозвать</Btn></div>)}</div>}
+  </Card>;
+}

@@ -341,6 +341,7 @@ function SettingsView() {
     </Card>
     <MfaCard />
     <DevicesCard />
+    <ApiKeysCard />
     <SessionPolicyCard />
     <Card title="Сеанс"><div className="dim" style={{ fontSize: 13.5, marginBottom: 12 }}>Выйти из Rack Live в этом браузере. Вход — по паролю (и второму фактору) или через Telegram.</div>
       <Btn icon="logout" onClick={logout}>Выйти</Btn></Card></> : null}

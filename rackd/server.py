@@ -25,7 +25,7 @@ from . import windesktop
 from .store import Store
 from .util import DriverError
 
-VERSION = '2.64.24'
+VERSION = '2.64.26'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.environ.get('RL_WEB', os.path.join(ROOT, 'web'))
 DATA = os.environ.get('RL_DATA', os.path.join(ROOT, 'data'))
@@ -120,6 +120,7 @@ class App:
         if 'tourDone' not in s:                    # Frank's welcome tour: only for a brand-new installation (no administrator yet); never for one that already works
             s['tourDone'] = bool(self.store.cfg.get('auth')) or DEMO
         self.sessions = auth.Sessions(DATA, policy=lambda: self.mfa.policy())
+        self.api_keys = auth.ApiKeys(DATA)
         self.states = {}
         self.running = set()
         self.last_start = {}
@@ -1068,7 +1069,23 @@ class Handler(BaseHTTPRequestHandler):
         return c['rl_session'].value if 'rl_session' in c else None
 
     def authed(self):
+        authorization = self.headers.get('Authorization') or ''
+        if authorization.lower().startswith('bearer '):
+            # Bearer keys are API-only and cannot be supplied in a URL or cookie.
+            return self.path.split('?')[0].startswith('/api/') and bool(APP.api_keys.valid(authorization[7:].strip()))
         return DEMO or APP.sessions.valid(self.token(), self.client_ip(), self.headers.get('User-Agent') or '')
+
+    def ticket_credential(self):
+        authorization = self.headers.get('Authorization') or ''
+        if authorization.lower().startswith('bearer '):
+            ident = APP.api_keys.valid(authorization[7:].strip())
+            return 'api:' + ident if ident else ''
+        return self.token() or ''
+
+    def ticket_valid(self, credential):
+        if isinstance(credential, str) and credential.startswith('api:'):
+            return APP.api_keys.active(credential[4:])
+        return APP.sessions.valid(credential, self.client_ip(), self.headers.get('User-Agent') or '')
 
     def body(self):
         try:
@@ -1374,9 +1391,10 @@ class Handler(BaseHTTPRequestHandler):
         # the Telegram mini app keeps the session in a header-less iframe and a WebSocket cannot send headers: it brings a one-time pass (POST /api/term/ticket,
         # 30 s) instead of the session key itself — a key in a URL would stay in histories and logs
         tk = TERM_TICKETS.pop(str(q.get('t') or ''), None)
-        if tk and tk[1] > time.time() and not self.headers.get('X-RL-Session'):
+        api_ticket = bool(tk and tk[1] > time.time() and tk[0].startswith('api:') and self.ticket_valid(tk[0]))
+        if tk and tk[1] > time.time() and not tk[0].startswith('api:') and not self.headers.get('X-RL-Session'):
             self.headers['X-RL-Session'] = tk[0]
-        if not self.need_admin():
+        if not api_ticket and not self.need_admin():
             return
         origin = self.headers.get('Origin')
         if origin and urllib.parse.urlparse(origin).netloc != (self.headers.get('Host') or ''):
@@ -1448,8 +1466,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.err('подключение истекло — открой рабочий стол заново', 401)
         if self.token() and self.token() != ticket['session']:
             return self.err('это подключение другого пользователя', 403)
-        self.headers['X-RL-Session'] = ticket['session']
-        if not self.need_admin():
+        credential = ticket['session'] or ''
+        api_ticket = credential.startswith('api:') and self.ticket_valid(credential)
+        if not credential.startswith('api:'):
+            self.headers['X-RL-Session'] = credential
+        if not api_ticket and not self.need_admin():
             return
         origin = self.headers.get('Origin')
         if not origin or urllib.parse.urlparse(origin).netloc != (self.headers.get('Host') or ''):
@@ -1467,7 +1488,7 @@ class Handler(BaseHTTPRequestHandler):
             raise
         token, ip, ua = ticket['session'], self.client_ip(), self.headers.get('User-Agent') or ''
         APP.desktop.relay(self.connection, d, process, keyfile, initial,
-                          lambda: APP.sessions.valid(token, ip, ua),
+                          lambda: self.ticket_valid(token),
                           lambda text: APP.store.add_event(d['id'], d.get('name'), 'info', text))
 
     def _upgrade(self):
@@ -2334,7 +2355,7 @@ class Handler(BaseHTTPRequestHandler):
                 d = st.device(str(self.body().get('device') or ''))
                 if not d or d.get('driver') != 'windows' or not d.get('enabled', True):
                     return self.err('нужен включённый компьютер Windows', 400)
-                return self.send(dict(APP.desktop.ticket(d, self.token()), ok=True, name=d.get('name')))
+                return self.send(dict(APP.desktop.ticket(d, self.ticket_credential()), ok=True, name=d.get('name')))
             if self.local_plugins(method, path):
                 return
             if self.learn_routes(method, path):
@@ -2663,6 +2684,18 @@ class Handler(BaseHTTPRequestHandler):
             if not self.need_admin():
                 return
             # ── admin API ──
+            if path == '/api/keys/list' and method == 'POST':
+                return self.send({'keys': APP.api_keys.list()})
+            if path == '/api/keys/create' and method == 'POST':
+                if DEMO:
+                    return self.err('В демо ключи недоступны', 400)
+                try:
+                    key = APP.api_keys.create(body.get('name'))
+                except ValueError as e:
+                    return self.err(str(e), 400)
+                return self.send({'ok': True, 'key': key})
+            if path == '/api/keys/revoke' and method == 'POST':
+                return self.send({'ok': APP.api_keys.revoke(str(body.get('id') or ''))})
             if path == '/api/look' and method == 'PUT':        # the look chosen by the administrator: one for every device and every installed app (see look_script)
                 sk = str(body.get('skin') or '')
                 if not re.match(r'^[a-z][a-z0-9-]{2,31}$', sk):
@@ -3761,7 +3794,7 @@ class Handler(BaseHTTPRequestHandler):
                 for k in [k for k, v in TERM_TICKETS.items() if v[1] < now]:
                     del TERM_TICKETS[k]
                 t = secrets.token_urlsafe(24)
-                TERM_TICKETS[t] = (self.token() or '', now + 30)
+                TERM_TICKETS[t] = (self.ticket_credential(), now + 30)
                 return self.send({'ok': True, 't': t})
             if path in ('/api/dev/op', '/api/dev/job') and method == 'POST':
                 if not self.need_admin():

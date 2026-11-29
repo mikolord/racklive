@@ -242,3 +242,70 @@ class Sessions:
     def ok(self, ip):
         """only after a COMPLETE sign-in (password and, when asked, the second factor)"""
         self.fails.pop(ip, None)
+
+
+class ApiKeys:
+    """Named bearer credentials; raw keys are returned once and never persisted."""
+    def __init__(self, data_dir):
+        self.path = os.path.join(data_dir, 'api_keys.json')
+        self.lock = threading.RLock()
+        try:
+            with open(self.path, encoding='utf-8') as f:
+                data = json.load(f)
+            self.keys = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            self.keys = {}
+
+    def _save(self):
+        tmp = self.path + '.tmp'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(self.keys, f, ensure_ascii=False)
+        os.replace(tmp, self.path)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
+
+    def list(self):
+        with self.lock:
+            return [dict(id=k, name=v['name'], created=v['created'], last=v.get('last')) for k, v in self.keys.items()]
+
+    def create(self, name):
+        name = str(name or '').strip()
+        if not name or len(name) > 80:
+            raise ValueError('Укажи название ключа (до 80 символов)')
+        with self.lock:
+            if len(self.keys) >= 100:
+                raise ValueError('Достигнут лимит: 100 ключей')
+            token = 'rlk_' + secrets.token_urlsafe(32)
+            ident = secrets.token_hex(8)
+            self.keys[ident] = {'name': name, 'hash': _h(token), 'created': time.time(), 'last': None}
+            self._save()
+            return token
+
+    def valid(self, token):
+        if not isinstance(token, str) or not token.startswith('rlk_') or len(token) > 128:
+            return False
+        digest = _h(token)
+        with self.lock:
+            for ident, item in self.keys.items():
+                if hmac.compare_digest(item.get('hash', ''), digest):
+                    now = time.time()
+                    if now - (item.get('last') or 0) >= 60:
+                        item['last'] = now
+                        self._save()
+                    return ident
+        return None
+
+    def active(self, ident):
+        with self.lock:
+            return ident in self.keys
+
+    def revoke(self, ident):
+        with self.lock:
+            if ident not in self.keys:
+                return False
+            del self.keys[ident]
+            self._save()
+            return True
