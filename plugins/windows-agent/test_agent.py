@@ -51,6 +51,7 @@ class AgentTests(unittest.TestCase):
         self.assertIn('A'*64,s);self.assertNotIn('__BASE__',s)
         self.assertIn('-User SYSTEM -RunLevel Highest',s)
         self.assertIn('icacls.exe',s)
+        self.assertIn("if (-not ('RackLiveTls' -as [type]))", s)
 
 
 if __name__=='__main__':unittest.main()

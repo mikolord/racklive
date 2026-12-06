@@ -1,1 +1,1 @@
-{"local_api":1,"id":"windows-agent","title":"Windows Agent — без SSH","description":"Исходящее защищённое подключение Windows: диагностика и PowerShell, автозапуск, индивидуальный отзыв доступа.","version":"1.0.0","author":"Rack Live"}
+{"local_api":1,"id":"windows-agent","title":"Windows Agent — без SSH","description":"Исходящее защищённое подключение Windows: диагностика и PowerShell, автозапуск, индивидуальный отзыв доступа.","version":"1.0.1","author":"Rack Live"}

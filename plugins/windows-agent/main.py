@@ -123,7 +123,8 @@ PIN_CS = r'''Add-Type -TypeDefinition 'using System; using System.Net; using Sys
 
 
 def pinned(pin):
-    return PIN_CS.replace('__PIN__', pin)
+    lines = PIN_CS.replace('__PIN__', pin).splitlines()
+    return "if (-not ('RackLiveTls' -as [type])) { " + lines[0] + " }\n" + '\n'.join(lines[1:]) + '\n'
 
 
 def installer(base, code, pin):
