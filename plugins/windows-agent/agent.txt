@@ -1,0 +1,32 @@
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$cfg=Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json
+Add-Type -TypeDefinition 'using System; using System.Net; using System.Security.Cryptography; public static class RackLiveTls { public static void Set(string pin) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; ServicePointManager.ServerCertificateValidationCallback = (s,c,ch,e) => c != null && BitConverter.ToString(SHA256.Create().ComputeHash(c.GetRawCertData())).Replace("-", "").Equals(pin, StringComparison.OrdinalIgnoreCase); } }'
+[RackLiveTls]::Set($cfg.pin)
+$headers=@{Authorization=('Bearer '+$cfg.token)}
+$result=$null
+while ($true) {
+  try {
+    $body=@{id=$cfg.id;result=$result} | ConvertTo-Json -Depth 5 -Compress
+    $r=Invoke-RestMethod -Uri ($cfg.base+'/poll') -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15
+    $result=$null
+    if ($r.job) {
+      $out=Join-Path $PSScriptRoot 'command.stdout'
+      $err=Join-Path $PSScriptRoot 'command.stderr'
+      $script="[Console]::OutputEncoding=[Text.Encoding]::UTF8;`n"+$r.job.script
+      $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+      $p=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden -PassThru
+      $timedOut=!$p.WaitForExit(120000)
+      if ($timedOut) { & taskkill.exe /PID $p.Id /T /F | Out-Null }
+      $text=((Get-Content $out -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)+"`n"+(Get-Content $err -Raw -Encoding UTF8 -ErrorAction SilentlyContinue))
+      if ($text.Length -gt 60000) { $text=$text.Substring(0,60000)+"`n[output truncated]" }
+      if ($timedOut) { $text+="`n[timeout after 120 seconds]" }
+      $result=@{id=$r.job.id;output=$text;exitCode=$(if($timedOut){124}else{$p.ExitCode})}
+      Remove-Item -LiteralPath $out,$err -Force -ErrorAction SilentlyContinue
+    }
+  } catch {
+    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 403) { exit 3 }
+    Start-Sleep -Seconds 7
+  }
+  Start-Sleep -Seconds 3
+}

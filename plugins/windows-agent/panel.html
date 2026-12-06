@@ -1,0 +1,27 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows Agent</title>
+<style>body{font:16px system-ui;max-width:900px;margin:auto;padding:20px;background:#111827;color:#e5e7eb}input,textarea,select,button{font:inherit;padding:10px;border-radius:8px;margin:5px 0;background:#1f2937;color:inherit;border:1px solid #475569}button{cursor:pointer;background:#2563eb}textarea{width:95%;min-height:110px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#020617;padding:15px}small{color:#cbd5e1}.error{color:#fca5a5}</style>
+<h1>Windows Agent — без SSH</h1><p>Команды PowerShell и диагностика через исходящее подключение ПК. Экран компьютера здесь не транслируется.</p>
+<h2>Подключить компьютер</h2><input id="name" placeholder="Название ПК" value="PC01"><button id="invite">Создать установку</button>
+<div id="install" hidden><p>На Windows открой <b>PowerShell от администратора</b> и вставь эту команду. Она действует 20 минут, один раз. Агент запускается от SYSTEM при включении ПК и позволяет администратору контроллера выполнять команды с полными правами.</p><textarea id="command" readonly></textarea><button id="copy">Скопировать</button></div>
+<p id="error" class="error"></p><h2>Подключённые компьютеры</h2><select id="agents"></select><span id="online"></span><button id="revoke">Отозвать доступ</button>
+<p><button id="identity">Сведения о ПК</button> <button id="ssh">Диагностика SSH</button></p>
+<textarea id="script" placeholder="Команда PowerShell"></textarea><br><button id="run">Выполнить на выбранном ПК</button>
+<p><small>Команды выполняются по одной, до 120 секунд. При обрыве связи команда автоматически повторно не запускается. Офлайн-компьютеру команды не отправляются.</small></p><pre id="output">Выбери подключённый компьютер.</pre>
+<details><summary>Удаление агента с Windows</summary><pre>Stop-ScheduledTask -TaskName 'RackLive Windows Agent'
+Unregister-ScheduledTask -TaskName 'RackLive Windows Agent' -Confirm:$false
+Remove-Item -LiteralPath "$env:ProgramData\RackLiveWindowsAgent" -Recurse -Force</pre><p>Выполняется на самом ПК от администратора. Отзыв доступа выше немедленно запрещает новые команды, но не удаляет файлы.</p></details>
+<script>
+const $=id=>document.getElementById(id);let state=[];
+async function call(path,body){const r=await fetch('/api/x/windows-agent/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok||j.error)throw Error(j.error||'Ошибка '+r.status);return j;}
+async function guarded(fn){try{$('error').textContent='';await fn();}catch(e){$('error').textContent=e.message;}}
+function show(){const a=state.find(x=>x.id===$('agents').value);$('online').textContent=a?(Date.now()/1000-a.seen<30?' • на связи':' • не в сети'):'';$('output').textContent=a?(a.jobs.length?a.jobs.map(j=>new Date(j.created*1000).toLocaleString()+' — '+j.state+'\n'+(j.output||'')+'\n'+(j.exitCode!==undefined?'Код выхода: '+j.exitCode:'')).join('\n\n'):'Команд пока нет.'):'Пока нет подключённых ПК.';}
+async function load(){const old=$('agents').value;state=(await call('status')).agents;$('agents').replaceChildren(...state.map(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.name+' — '+a.host;return o;}));if(state.some(a=>a.id===old))$('agents').value=old;show();}
+$('invite').onclick=()=>guarded(async()=>{const j=await call('invite',{name:$('name').value});$('install').hidden=false;$('command').value=j.command;});
+$('copy').onclick=()=>guarded(async()=>{try{await navigator.clipboard.writeText($('command').value);}catch(e){$('command').select();document.execCommand('copy');}});
+$('agents').onchange=show;
+$('identity').onclick=()=>{$('script').value="whoami\nGet-ComputerInfo | Select-Object CsName,WindowsProductName,WindowsVersion,OsBuildNumber\nGet-Service sshd -ErrorAction SilentlyContinue";};
+$('ssh').onclick=()=>{$('script').value="Get-WindowsCapability -Online -Name 'OpenSSH.Server*'\nGet-Content \"$env:windir\\Logs\\DISM\\dism.log\" -Tail 60";};
+$('run').onclick=()=>guarded(async()=>{if(!confirm('Выполнить эту команду на выбранном компьютере от SYSTEM?'))return;await call('run',{id:$('agents').value,script:$('script').value});await load();});
+$('revoke').onclick=()=>guarded(async()=>{if(!confirm('Отозвать доступ к этому компьютеру?'))return;await call('revoke',{id:$('agents').value});await load();});
+guarded(load);setInterval(()=>guarded(load),5000);
+</script></html>
