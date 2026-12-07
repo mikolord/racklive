@@ -2,7 +2,7 @@
 
 <h1 align="center">Rack Live</h1>
 <p align="center"><b>Серверный шкаф и карта домашней сети с живыми данными.</b><br>
-Порты, VLAN, PoE, трафик, камеры, диски, ИБП и проблемы — в одном месте, на компьютере и телефоне.</p>
+Los puertos, VLAN, PoE, tráfico, cámaras, discos, UPS y problemas están en un solo lugar, en su ordenador y teléfono.</p>
 
 <p align="center">
 <img alt="Docker" src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white">
@@ -20,22 +20,27 @@
 <td width="50%"><img src="docs/screenshots/scheme.jpg" alt="Схема на чертеже"></td>
 </tr>
 </table>
-<p align="center"><img src="docs/screenshots/mobile.jpg" alt="На телефоне" width="100%"></p>
+<p align="center"><img src="docs/screenshots/mobile.jpg" alt="На телефоне" width="100%"></P>
 
-## Что умеет
+## Lo que él puede hacer
 
-- **Шкаф и план**: стойка, щиток или комната с живой сводкой на каждом устройстве; план дома по этажам; схема-чертёж с реальными устройствами и их статусами.
-- **Карта сети**: роутеры, коммутаторы, точки, клиенты, VPN; скорость и тип каждой связи.
-- **Камеры**: поиск по сети, кадр прямо в карточке, пароли списком.
-- **Диагностика**: ошибки портов, проверка кабеля, диски (S.M.A.R.T.), Docker, ИБП, интернет.
-- **Управление и уведомления**: PoE, порты, перезагрузка; Telegram, почта, ntfy.
-- **Помощник Frank** (ИИ), темы оформления, расширения сообщества.
+- **Rabinete y plano**: estante, escudo o habitación con un resumen en vivo en cada dispositivo; plano de la casa; diagrama de dibujo con dispositivos reales y sus estados.
 
-Работает с Keenetic, OpenWrt, TP-Link JetStream, Synology, Proxmox, Home Assistant, любым SNMP-устройством, Linux и Windows по SSH. Нужного нет — драйвер это один файл в `rackd/drivers/`.
+- **Mapa de red**: enrutadores, conmutadores, puntos, clientes, VPN; Velocidad y tipo de cada conexión.
 
-## Быстрый старт
+- **Cámaras**: búsqueda de red, marco directamente en la tarjeta, contraseñas por lista.
 
-Нужен постоянно включённый компьютер с **Docker** (NAS, мини-ПК, Raspberry Pi, сервер).
+- **Diagnóstico**: errores de puerto, comprobación de cable, discos (S.M.A.R.T.), Docker, UPS, Internet.
+
+- **Control y notificaciones**: PoE, puertos, reinicio; Telegram, correo, ntfy.
+
+- **Asistente Frank** (IA), temas de diseño, expansión comunitaria.
+
+Funciona con Keenetic, OpenWrt, TP-Link JetStream, Synology, Proxmox, Home Assistant, cualquier dispositivo SNMP, Linux y Windows a través de SSH. No es necesario - el controlador es un archivo en `rackd/drivers/`.
+
+## Inicio rápido
+
+Necesitas un ordenador encendido constantemente con **Docker** (NAS, mini-PC, Raspberry Pi, servidor).
 
 ```bash
 git clone https://github.com/mikolord/racklive.git
