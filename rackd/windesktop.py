@@ -324,7 +324,7 @@ $r=Get-ItemProperty 'HKLM:\SOFTWARE\TightVNC\Server'
         if not re.fullmatch(r'[0-9a-f]{32}', token or ''):
             return None
         item = next((v for v in self.apps().values() if v.get('token') == token), None)
-        if not item or not any(d.get('id') == item.get('device') and d.get('driver') == 'windows' and d.get('enabled', True) for d in devices):
+        if not item or not any(d.get('id') == item.get('device') and (d.get('driver') in ('windows', 'macos') or (d.get('driver') == 'ssh' and not d.get('local') and self.state(d['id']).get('platform') == 'macos')) and d.get('enabled', True) for d in devices):
             return None
         return item
 
@@ -435,6 +435,15 @@ $r=Get-ItemProperty 'HKLM:\SOFTWARE\TightVNC\Server'
             ticket = secrets.token_urlsafe(24)
             self.tickets[ticket] = {'session': session, 'device': device['id'], 'until': now + 30}
         return {'ticket': ticket, 'password': state['password']}
+
+    def ticket_stream(self, device, session, agent):
+        """the same one-time ticket for the fast desktop (rackd/rdstream.py): no VNC password exists, the relay needs only the session"""
+        with self.lock:
+            now = time.time()
+            self.tickets = {k: v for k, v in self.tickets.items() if v['until'] > now}
+            ticket = secrets.token_urlsafe(24)
+            self.tickets[ticket] = {'session': session, 'device': device['id'], 'until': now + 30, 'engine': 'stream', 'agent': agent}
+        return {'ticket': ticket}
 
     def consume(self, ticket):
         with self.lock:

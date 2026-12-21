@@ -313,6 +313,10 @@ done; wait; echo @@end'''
     async_ops = ('install', 'remove')                  # minutes long → the server runs them as background jobs
 
     def plugins(self, cfg):
+        # An existing SSH device can be a Mac added before the macOS driver existed.
+        if not cfg.get('local') and self._run(cfg, 'uname -s', 15).strip() == 'Darwin':
+            from .macos import MacOSHost
+            return MacOSHost().plugins(cfg)
         st = vps.parse_status(self._run(cfg, vps.STATUS, 40))
         info = cfg.get('panelInfo') or {}
         mem, root = int(st.get('mem') or 0), st.get('uid') == '0'

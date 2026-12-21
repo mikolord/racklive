@@ -42,10 +42,12 @@ function openToolById(ctx, id, cam) {
 const ADD_SEC = { id: 'add', label: () => 'Свой инструмент или из каталога', icon: 'plus', color: '#8e8e93', desc: 'Загрузить .zip или взять из каталога сообщества' };
 
 function ToolsView() {
+  const { admin } = useApp();
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [mine, setMine] = useState([]);              // community tools (uploaded or from the catalog)
   const loadMine = () => api('/api/community').then(r => setMine(r.plugins.filter(p => p.kind === 'tool'))).catch(() => { });
   useEffect(() => { loadMine(); }, []);
-  const toolRows = [...TOOLS.map(t => ({ id: t.id, label: () => t.title, icon: t.icon, color: t.color, desc: t.text })),
+  const toolRows = [...(admin ? [{ id: 'remote-invite', label: () => 'Добавить удалённый компьютер по ссылке', icon: 'pc', color: '#3478d6' }] : []),...TOOLS.map(t => ({ id: t.id, label: () => t.title, icon: t.icon, color: t.color, desc: t.text })),
     ...mine.map((t, i) => ({ id: 'x-' + t.id, label: () => t.title, icon: t.icon || 'wrench', color: COMMUNITY_COLORS[i % COMMUNITY_COLORS.length], desc: t.description, tag: t.source === 'community' ? 'сообщество' : 'своё' }))];
   const secs = [...TOOLS_BASE, ...toolRows, ADD_SEC];
   const phone = useMedia('(max-width: 900px)');
@@ -53,6 +55,7 @@ function ToolsView() {
   const [sec, setSec] = useState(() => pendingTool() || 'devices');
   const [open, setOpen] = useState(() => pendingTool() || null);
   const pick = id => {
+    if (admin && id === 'remote-invite') { setInviteOpen(true); return; }
     if (phone) { setOpen(id); try { history.pushState({ rltool: id }, ''); } catch (e) { } window.scrollTo({ top: 0 }); return; }
     setSec(id); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -64,6 +67,7 @@ function ToolsView() {
   const listMode = phone && !open;
   const content = cur.id === 'devices' ? <DevicesView /> : cur.id === 'plugins' ? <PluginsOverview /> : cur.id === 'doctor' ? <DoctorTool /> : cur.id === 'vpncheck' ? <VpnCheckTool /> : cur.id === 'cameras' ? <CameraTool /> : cur.id === 'sites' ? <SitesTool /> : cur.id === 'apps' ? <AppsTool /> : cur.id === 'learn' ? <LearnTool /> : cur.id === 'localplug' ? <LocalPlugTool /> : cur.id === 'add' ? <CommunityToolsView onChange={loadMine} /> : String(cur.id).startsWith('x-') ? <CommunityTool id={cur.id.slice(2)} /> : null;
   return <div className={'set-layout' + (phone ? ' ios' : '')}>
+    {inviteOpen ? <RemotePcInvite onClose={() => setInviteOpen(false)} /> : null}
     <AuBack active={phone && !!open} fn={back} label="Инструменты" />
     {listMode ? <div className="ios-list">{TOOLS_GROUPS.map((g, gi) => { const items = g[0] === 'tools' ? toolRows : g.map(id => secs.find(x => x.id === id)).filter(Boolean); if (!items.length) return null;
       return <div className="ios-group" key={gi}>{items.map(x => <button type="button" key={x.id} className="ios-cell" onClick={() => pick(x.id)}>
@@ -143,7 +147,9 @@ function PluginsOverview() {
     <CommunityCard reloadCat={() => api('/api/plugins/catalog').then(r => setCat(r.plugins)).catch(() => { })} />
     {comm ? <CommunityManager onClose={() => { setComm(false); api('/api/plugins/catalog').then(r => setCat(r.plugins)).catch(() => { }); }} /> : null}
     {PLUGIN_GROUPS.map(g => {
-      const gp = cat.filter(p => (p.drivers || []).includes(realDriver(g)) && !String(p.id).startsWith('x-'));
+      const available = cat.filter(p => (p.drivers || []).includes(realDriver(g)) && !String(p.id).startsWith('x-'));
+      const gp = available.filter(p => p.id !== 'desktop' || !available.some(other => other.id === 'fastdesktop'))
+        .map(p => p.id === 'fastdesktop' ? {...p, title: 'Удалённый рабочий стол'} : p);
       if (!gp.length) return null;
       const gDevs = data.devices.filter(d => g.drivers.includes(d.driver));
       const normal = gp.filter(p => !p.experimental), exp = gp.filter(p => p.experimental);

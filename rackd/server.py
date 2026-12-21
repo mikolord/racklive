@@ -21,11 +21,11 @@ from . import rackcords
 from . import snapshots as snapshots_mod
 from . import vault as vault_mod
 from . import passkey as passkey_mod
-from . import windesktop
+from . import windesktop, macdesktop, rdstream, rdinstall
 from .store import Store
 from .util import DriverError
 
-VERSION = '2.64.26'
+VERSION = '2.66.4'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.environ.get('RL_WEB', os.path.join(ROOT, 'web'))
 DATA = os.environ.get('RL_DATA', os.path.join(ROOT, 'data'))
@@ -132,6 +132,8 @@ class App:
         self.speed =speedtest.SpeedTests(self.store)
         self.jobs = {}
         self.desktop = windesktop.Desktops(DATA)
+        self.rdstream = rdstream.Hub(DATA)           # the fast desktop: agents that dial out (rackd/rdstream.py)
+        rdstream.HUB = self.rdstream
         self.inet = inet.InetSpeed(self)
         self.backups = backups.Backups(self.store)
         self.newdev = newdev.NewDevices(self.store)
@@ -1460,6 +1462,16 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         APP.store.add_event(None, 'Терминал', 'info', f"терминал на «{d.get('name')}» {why} (длился {secs // 60} мин {secs % 60} с)")
 
+    def desktop_platform(self, device):
+        platform = rdstream.card_platform(device)
+        if platform or not device or device.get('driver') != 'ssh' or device.get('local'):
+            return platform
+        platform = APP.rdstream.platform(device)
+        if platform:
+            return platform
+        saved = APP.desktop.state(device['id'])
+        return 'macos' if saved.get('platform') == 'macos' and saved.get('ready') else None
+
     def desktop_socket(self):
         ticket = APP.desktop.consume(str(self.query().get('t') or ''))
         if not ticket:
@@ -1478,7 +1490,9 @@ class Handler(BaseHTTPRequestHandler):
         if 'websocket' not in (self.headers.get('Upgrade') or '').lower() or not self.headers.get('Sec-WebSocket-Key'):
             return self.err('это адрес WebSocket', 400)
         d = APP.store.device(ticket['device'])
-        if DEMO or not d or d.get('driver') != 'windows' or not d.get('enabled', True):
+        if ticket.get('engine') == 'stream':
+            return self.desktop_stream(ticket, d)
+        if DEMO or not d or self.desktop_platform(d) not in ('windows', 'macos') or not d.get('enabled', True):
             return self.err('рабочий стол недоступен', 400)
         process, keyfile, initial = APP.desktop.spawn(d)
         try:
@@ -1490,6 +1504,266 @@ class Handler(BaseHTTPRequestHandler):
         APP.desktop.relay(self.connection, d, process, keyfile, initial,
                           lambda: self.ticket_valid(token),
                           lambda text: APP.store.add_event(d['id'], d.get('name'), 'info', text))
+
+    def desktop_stream(self, ticket, d):
+        """the browser's side of the fast desktop: the same one-time ticket, then the relay to the agent (rackd/rdstream.py)"""
+        hub = APP.rdstream
+        aid = ticket.get('agent')
+        if DEMO or not d or not d.get('enabled', True) or (d.get('driver') == 'site_node' and not rdstream.card_platform(d)) or not hub.enabled() or not aid or hub.by_device(d['id']) is None or hub.by_device(d['id'])['id'] != aid:
+            return self.err('рабочий стол недоступен', 400)
+        if not hub.online(aid):
+            return self.err('компьютер сейчас не в сети', 409)
+        self._upgrade()
+        token, ip = ticket['session'], self.client_ip()
+        try:
+            hub.serve_viewer(self.connection, aid, ip, lambda: self.ticket_valid(token),
+                             lambda text: APP.store.add_event(d['id'], d.get('name'), 'info', text), d.get('name') or '')
+        except rdstream.HubError:
+            pass
+
+    def rdagent_socket(self):
+        """WebSocket from an agent on a remote computer. No session cookie here: the agent proves itself with the shared secret
+        (HMAC both ways, rackd/rdstream.py), and only after the owner has switched the fast desktop on."""
+        hub = APP.rdstream
+        ip = self.client_ip()
+        if not hub.enabled():
+            return self.err('быстрый рабочий стол выключен', 403)
+        if hub.blocked(ip):
+            return self.err('слишком много неверных попыток', 429)
+        if 'websocket' not in (self.headers.get('Upgrade') or '').lower() or not self.headers.get('Sec-WebSocket-Key'):
+            return self.err('это адрес WebSocket', 400)
+        self._upgrade()
+        hub.serve_agent(self.connection, ip, lambda text: APP.store.add_event(None, 'Быстрый рабочий стол', 'info', text))
+
+    def rdagent_base(self, body=None):
+        """the address the agent will dial: how THIS request reached Rack Live. A proxy in front (KeenDNS) may not say «https» in X-Forwarded-Proto, so the scheme
+        is also taken from the page's own Origin (same host) and from the saved public HTTPS address of this Rack Live"""
+        host = self.headers.get('Host') or ''
+        https = (self.headers.get('X-Forwarded-Proto') or '').lower() == 'https'
+        if not https:
+            origin = urllib.parse.urlsplit(self.headers.get('Origin') or '')
+            if origin.scheme == 'https' and origin.netloc == host:
+                https = True
+        if not https:
+            public = urllib.parse.urlsplit((APP.store.cfg.get('apps') or {}).get('url') or '')
+            if public.scheme == 'https' and public.netloc == host:
+                https = True
+        return ('https://' if https else 'http://') + host, https
+
+    def send_html(self, text, code=200):
+        body = text.encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def rdagent_get(self, path):
+        """installer script and package: open only with a live one-time code (the same code the agent then binds with)"""
+        route = path.split('?')[0]
+        if route not in ('/api/rdagent/install.ps1', '/api/rdagent/install.sh', '/api/rdagent/pkg.zip', '/api/rdagent/join'):
+            return False
+        hub = APP.rdstream
+        ip = self.client_ip()
+        code = str(self.query().get('code') or '')
+        if not hub.enabled() or hub.blocked(ip):
+            self.err('недоступно', 403)
+            return True
+        meta = hub.peek_code(code)
+        if not meta:
+            hub.fail(ip)
+            if route == '/api/rdagent/join':
+                self.send_html(rdinstall.join_gone_page(), 403)
+            else:
+                self.err('код привязки неверный или истёк — создай новый в Rack Live', 403)
+            return True
+        base, https = self.rdagent_base()
+        if route == '/api/rdagent/join':
+            self.send_html(rdinstall.join_page(base, code, meta['until'], meta.get('name') or '', insecure=not https and meta.get('insecure', False), platform=meta.get('platform')))
+            return True
+        if route == '/api/rdagent/pkg.zip':
+            body, ctype = rdinstall.package_zip(VERSION), 'application/zip'
+        else:
+            maker = rdinstall.install_ps1 if route.endswith('.ps1') else rdinstall.install_sh
+            body, ctype = maker(base, code, meta['platform'] or ('windows' if route.endswith('.ps1') else 'macos'), insecure=not https and meta.get('insecure', False), version=VERSION, service=bool(meta.get('service'))).encode('utf-8'), 'text/plain; charset=utf-8'
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
+    def rdagent_api(self, method, path):
+        hub = APP.rdstream
+        if path == '/api/rdagent/enroll' and method == 'POST':
+            # public on purpose (the computer has no session): protected by the one-time code, a per-address limit, and the owner's on/off switch
+            try:
+                body = self.body()
+                def device_valid(did):
+                    dev = APP.store.device(did)
+                    return bool(dev and dev.get('enabled', True)
+                                and (dev.get('driver') != 'site_node' or rdstream.card_platform(dev)))
+
+                with hub.lock:
+                    rec = hub.enroll(str(body.get('code') or ''), body.get('info'), self.client_ip(), device_valid)
+                    dev = APP.store.device(rec.get('device') or '') if rec.get('device') else None
+                    if dev and dev.get('driver') == 'agentpc' and dev.get('platform') != rec['platform']:
+                        APP.store.upsert_device({'platform': rec['platform']}, dev['id'])
+            except (rdstream.HubError, ValueError) as e:
+                self.err(str(e), 403)
+                return True
+            APP.store.add_event(None, 'Быстрый рабочий стол', 'info', f"привязан компьютер «{rec['name']}» ({rec['platform']}) с адреса {self.client_ip()}")
+            self.send({'ok': True, 'id': rec['id'], 'secret': rec['secret'], 'name': rec['name'], 'platform': rec['platform'], 'proto': rdstream.PROTO})
+            return True
+        if not self.need_admin():
+            return True
+        if method != 'POST':
+            self.err('нужен POST', 405)
+            return True
+        try:
+            body = self.body()
+            if path in ('/api/rdagent/grant','/api/rdagent/ungrant'):
+                from . import rdgrant
+                did = str(body.get('deviceId') or '')
+                if DEMO or not did:
+                    self.err('MCP недоступен',403)
+                    return True
+                if path.endswith('/ungrant'):
+                    rdgrant.revoke(hub,did)
+                    APP.store.add_event(did,'MCP','info','Доступ MCP отозван')
+                    self.send({'ok':True})
+                    return True
+                base, secure = self.rdagent_base()
+                if not secure:
+                    self.err('Для MCP требуется HTTPS',400)
+                    return True
+                d = APP.store.device(did)
+                try:
+                    token = rdgrant.issue(hub,d,body.get('access'))
+                except ValueError as exc:
+                    self.err(str(exc),400)
+                    return True
+                APP.store.add_event(did,'MCP','info','Выдан одноразовый доступ MCP: '+body['access'])
+                self.send(dict(ok=True,server=base,computer=d['name'],access=body['access'],token=token))
+                return True
+            if path == '/api/rdagent/status':
+                base, https = self.rdagent_base()
+                self.send({'ok': True, 'enabled': hub.enabled(), 'agents': hub.list(), 'invites': hub.invites(), 'https': https, 'base': base, 'proto': rdstream.PROTO,
+                           'app': (APP.store.cfg.get('apps') or {}).get('url'),
+                           'macosSsh': [d['id'] for d in APP.store.cfg['devices'] if d.get('driver') == 'ssh' and self.desktop_platform(d) == 'macos']})
+                return True
+            if path == '/api/rdagent/enable':
+                hub.set_enabled(bool(body.get('on')))
+                APP.store.add_event(None, 'Быстрый рабочий стол', 'info', 'включён' if hub.enabled() else 'выключен')
+                self.send({'ok': True, 'enabled': hub.enabled()})
+                return True
+            if path == '/api/rdagent/code':
+                if not hub.enabled():
+                    self.err('сначала включи быстрый рабочий стол', 400)
+                    return True
+                base, https = self.rdagent_base()
+                host = urllib.parse.urlsplit(base).hostname or ''
+                if not https and not rdinstall.private_host(host):
+                    self.err('открой Rack Live по защищённому HTTPS-адресу (домен): внешнему компьютеру нельзя выдать незащищённую ссылку', 400)
+                    return True
+                device = str(body.get('device') or '') or None
+                with hub.lock:
+                    if device and not APP.store.device(device):
+                        self.err('устройство не найдено', 404)
+                        return True
+                    made = hub.new_code(str(body.get('platform') or ''), str(body.get('name') or ''), device, insecure=not https, service=bool(body.get('service')))
+                self.send(dict(made, ok=True, base=base, https=https, commands=rdinstall.commands(base, made['code'], not https, service=made['service'])))
+                return True
+            if path == '/api/rdagent/invite':
+                # «add a remote computer by a link»: the computer appears in the list at once (waiting), the link opens a page with the command for its owner
+                if not hub.enabled():
+                    self.err('сначала включи быстрый рабочий стол', 400)
+                    return True
+                base, https = self.rdagent_base()
+                host = urllib.parse.urlsplit(base).hostname or ''
+                if not https and not rdinstall.private_host(host):
+                    self.err('открой Rack Live по защищённому HTTPS-адресу (домен): ссылку для внешнего компьютера нельзя выдать по обычному http', 400)
+                    return True
+                device_id = str(body.get('deviceId') or '').strip()
+                name = re.sub(r'[\x00-\x1f]', '', str(body.get('name') or '')).strip()[:60]
+                plat = body.get('platform') if body.get('platform') in ('windows', 'macos', 'auto') else 'auto'
+                hours = body.get('hours') if isinstance(body.get('hours'), (int, float)) and not isinstance(body.get('hours'), bool) else 24
+                # SSH cards predate the dedicated macOS driver. Verify their OS
+                # by a read-only probe when no confirmed platform is known.
+                candidate = APP.store.device(device_id) if device_id else None
+                if candidate and candidate.get('driver') == 'ssh' and not candidate.get('local') and not self.desktop_platform(candidate):
+                    checked = dict(candidate)
+                    try:
+                        if REGISTRY['ssh']._run(checked, 'uname -s', 15).strip() == 'Darwin':
+                            with hub.lock:
+                                current = APP.store.device(device_id)
+                                if current and current.get('driver') == 'ssh' and hub._ssh_identity(current) == hub._ssh_identity(checked):
+                                    hub.remember_mac(current)
+                    except (DriverError, OSError, ValueError):
+                        pass
+                with hub.lock:
+                    if device_id:
+                        dev = APP.store.device(device_id)
+                        if not dev:
+                            self.err('устройство не найдено', 404)
+                            return True
+                        expected = self.desktop_platform(dev)
+                        if not expected or not dev.get('enabled', True):
+                            self.err('нужен включённый компьютер Windows или macOS', 400)
+                            return True
+                        if expected != 'auto' and plat not in ('auto', expected):
+                            self.err('система компьютера не совпадает с карточкой', 400)
+                            return True
+                        plat = expected if expected != 'auto' else plat
+                        name = dev.get('name') or 'Компьютер'
+                    else:
+                        if not name:
+                            self.err('напиши имя компьютера', 400)
+                            return True
+                        dev = APP.store.upsert_device({'driver': 'agentpc', 'name': name, 'platform': 'windows' if plat == 'auto' else plat, 'location': 'remote', 'noHealth': True})
+                    try:
+                        made = hub.new_code(plat, name, dev['id'], insecure=not https,
+                                            ttl=int(max(1, min(hours, 168)) * 3600), created_device=not device_id)
+                    except (rdstream.HubError, ValueError):
+                        if not device_id:
+                            APP.store.delete_device(dev['id'])
+                        raise
+                APP.store.add_event(dev['id'], name, 'info', 'создано приглашение для удалённого компьютера')
+                self.send({'ok': True, 'device': APP.store.public_device(dev), 'iid': made['iid'], 'until': made['until'],
+                           'createdDevice': not device_id, 'url': f"{base}/api/rdagent/join?code={made['code']}", 'https': https,
+                           'commands': rdinstall.commands(base, made['code'], not https)})
+                return True
+            if path == '/api/rdagent/invites':
+                self.send({'ok': True, 'invites': hub.invites()})
+                return True
+            if path == '/api/rdagent/invite/cancel':
+                with hub.lock:
+                    meta = hub.cancel_invite(str(body.get('iid') or ''))
+                    dev = APP.store.device(meta.get('device') or '') if meta.get('device') else None
+                    if meta.get('created_device') and dev and dev.get('driver') == 'agentpc' and hub.by_device(dev['id']) is None and body.get('deleteDevice', True):
+                        APP.store.delete_device(dev['id'])
+                APP.store.add_event(None, 'Быстрый рабочий стол', 'info', f"приглашение «{meta.get('name')}» отменено")
+                self.send({'ok': True})
+                return True
+            if path == '/api/rdagent/revoke':
+                hub.revoke(str(body.get('id') or ''))
+                APP.store.add_event(None, 'Быстрый рабочий стол', 'warning', 'привязка компьютера удалена')
+                self.send({'ok': True})
+                return True
+            if path == '/api/rdagent/rename':
+                hub.rename(str(body.get('id') or ''), body.get('name'))
+                self.send({'ok': True})
+                return True
+        except (rdstream.HubError, ValueError) as e:
+            self.err(str(e), 400)
+            return True
+        return False
 
     def _upgrade(self):
         self.send_response(101)
@@ -1884,8 +2158,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == '/api/term/ws':
                 return self.terminal()
+            if path == '/api/desktop/mcp':
+                from . import rdgrant
+                if DEMO:
+                    return self.err('MCP недоступен',403)
+                return rdgrant.serve(self,APP)
             if path == '/api/desktop/ws':
                 return self.desktop_socket()
+            if path == '/api/rdagent/ws':
+                return self.rdagent_socket()
+            if path.startswith('/api/rdagent/') and self.rdagent_get(path):
+                return
             if path == '/api/site/link':                   # the control channel of a site collector (key auth; the collector dials out)
                 return self.site_link()
             if path == '/api/site/pack':                   # a collector being installed over SSH (plugin «Сборщик площадки») downloads this installation's own code; the site key is the pass
@@ -2339,8 +2622,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 body = self.body()
                 d = st.device(str(body.get('device') or ''))
-                if DEMO or not d or d.get('driver') != 'windows' or not d.get('enabled', True):
-                    return self.err('нужен настоящий включённый ПК Windows', 400)
+                if DEMO or not d or self.desktop_platform(d) not in ('windows', 'macos') or not d.get('enabled', True):
+                    return self.err('нужен включённый компьютер Windows или macOS', 400)
                 try:
                     return self.send(APP.desktop.create_app(d, body.get('name'), body.get('icons') or {}))
                 except DriverError as e:
@@ -2352,10 +2635,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self.err('нужен POST', 405)
                 if DEMO:
                     return self.err('в демо рабочий стол не открывается', 400)
-                d = st.device(str(self.body().get('device') or ''))
-                if not d or d.get('driver') != 'windows' or not d.get('enabled', True):
-                    return self.err('нужен включённый компьютер Windows', 400)
-                return self.send(dict(APP.desktop.ticket(d, self.ticket_credential()), ok=True, name=d.get('name')))
+                body = self.body()
+                d = st.device(str(body.get('device') or ''))
+                if not self.desktop_platform(d) or not d.get('enabled', True):
+                    return self.err('нужен включённый компьютер Windows или macOS', 400)
+                hub = APP.rdstream
+                want = body.get('engine') if body.get('engine') in ('auto', 'stream', 'vnc') else 'auto'
+                rec = hub.by_device(d['id']) if hub.enabled() else None
+                online = bool(rec and hub.online(rec['id']))
+                if want == 'stream' or (want == 'auto' and online) or d.get('driver') in ('agentpc', 'site_node'):
+                    if not rec:
+                        return self.err('для этого компьютера не привязан агент быстрого режима', 400)
+                    if not online:
+                        return self.err('агент на компьютере сейчас не в сети: проверь, что компьютер включён и агент запущен', 400)
+                    tk = APP.desktop.ticket_stream(d, self.ticket_credential(), rec['id'])
+                    return self.send(dict(tk, ok=True, engine='stream', name=d.get('name'), platform=rec['platform'], agent=hub.public(rec)))
+                if d.get('driver') in ('agentpc', 'site_node'):
+                    return self.err('у этого компьютера нет агента', 400)
+                return self.send(dict(APP.desktop.ticket(d, self.ticket_credential()), ok=True, engine='vnc', name=d.get('name'), platform=self.desktop_platform(d),
+                                      fast=bool(rec)))
+            if path.startswith('/api/rdagent/') and self.rdagent_api(method, path):
+                return
             if self.local_plugins(method, path):
                 return
             if self.learn_routes(method, path):
@@ -3482,7 +3782,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({'ok': True, 'results': res or {}, 'text': text})
                 if sub is None and method == 'DELETE':
                     st.add_event(None, d.get('name'), 'info', 'устройство удалено')
-                    st.delete_device(did)
+                    with APP.rdstream.lock:
+                        st.delete_device(did)
+                        APP.rdstream.forget_device(did)
                     APP.backups.forget(did)
                     APP.vpnload.forget(did)
                     APP.uptime.forget(did)
@@ -3542,13 +3844,35 @@ class Handler(BaseHTTPRequestHandler):
                 if sub == 'plugins' and method == 'POST':
                     drv = REGISTRY.get(d.get('driver'))
                     comm = APP.community.target_of(d.get('driver')) is not None and hasattr(drv, 'command')
-                    if not hasattr(drv, 'plugins') and not comm:
+                    site_platform = rdstream.card_platform(d) if d.get('driver') == 'site_node' else None
+                    if not hasattr(drv, 'plugins') and not comm and not site_platform:
                         return self.err('у этого устройства нет плагинов')
                     if body.get('op') == 'status':
-                        res = dict(drv.plugins(d), ok=True) if hasattr(drv, 'plugins') else {'ok': True, 'plugins': []}
+                        if d.get('driver') == 'ssh' and self.desktop_platform(d) == 'macos':
+                            res = dict(REGISTRY['macos'].plugins(d), ok=True)
+                        else:
+                            res = dict(drv.plugins(d), ok=True) if hasattr(drv, 'plugins') else {'ok': True, 'plugins': []}
+                        if d.get('driver') == 'ssh' and any(c.get('kind') == 'fastdesktop' and c.get('platform') == 'macos' for c in res['plugins']):
+                            APP.rdstream.remember_mac(d)
+                        if site_platform:
+                            res['plugins'].append(rdstream.card_template(site_platform))
                         for card in res['plugins']:
-                            if card.get('id') == 'desktop' and d.get('driver') == 'windows':
-                                card.update(APP.desktop.card(d, drv, DEMO))
+                            if card.get('id') == 'desktop' and (d.get('driver') == 'windows' or card.get('platform') == 'macos'):
+                                try:
+                                    saved = APP.desktop.state(did)
+                                    # Cards with just an agent do not need a legacy desktop probe.
+                                    has_ssh = bool(d.get('host') and d.get('username'))
+                                    if not DEMO and (not has_ssh or (APP.rdstream.by_device(did) and not saved)):
+                                        raise DriverError('SSH или обычный рабочий стол не настроен')
+                                    desktop = (macdesktop.card(APP.desktop, d, DEMO) if card.get('platform') == 'macos'
+                                               else APP.desktop.card(d, drv, DEMO))
+                                    card.update(desktop)
+                                except (DriverError, OSError, ValueError, KeyError):
+                                    # A failed legacy transport must never hide the agent or prevent the fast card from loading.
+                                    card.update(installed=False, running=False, ready=False, managed=False,
+                                                warning='Обычный рабочий стол недоступен. Проверь настройки SSH и VNC.')
+                            if card.get('id') == 'fastdesktop':
+                                card.update(APP.rdstream.card(d), https=self.rdagent_base()[1])
                             if card.get('id') == 'portal':
                                 card['templates'] = APP.portal_tpl.list()
                                 card['saved'] = portal_mod.public(d.get('portal'))
@@ -3562,9 +3886,10 @@ class Handler(BaseHTTPRequestHandler):
                                 card['serverUrl'] = (st.cfg.get('apps') or {}).get('url') or ''
                                 card['info'] = ci or None
                                 card['site'] = next((s for s in APP.sites.public() if s['id'] == ci.get('siteId')), None)
-                        if comm:                                 # community plugins (rackd/community.py): their status is read by their own read-only script
+                        mac_ssh = d.get('driver') == 'ssh' and any(c.get('platform') == 'macos' for c in res['plugins'])
+                        if comm and not mac_ssh:                 # Linux community plugins are not macOS plugins
                             res['plugins'] = res['plugins'] + APP.community.cards(d, drv)
-                        if d.get('driver') == 'ssh' and not d.get('local') and not DEMO:     # «Слепок сервера»: copy this VPS to Rack Live / lay a copy onto it
+                        if d.get('driver') == 'ssh' and not mac_ssh and not d.get('local') and not DEMO:     # «Слепок сервера»: copy this VPS to Rack Live / lay a copy onto it
                             try:
                                 res['plugins'] = res['plugins'] + [APP.snapshots.card(d, drv)]
                             except DriverError:
@@ -3596,6 +3921,17 @@ class Handler(BaseHTTPRequestHandler):
                             st.add_event(did, d.get('name'), 'warning', f"восстановление слепка «{meta.get('deviceName')}» подтверждено администратором — сервер будет перезаписан и перезагружен")
                         return self.send({'ok': True, 'job': APP.start_plugin_job(d, APP.snapshots, 'snapshot', op, job_body)['id']})
                     if pid == 'desktop':
+                        if d.get('driver') in ('macos', 'ssh'):
+                            if DEMO or op not in ('setup', 'remove'):
+                                return self.err('неизвестная операция рабочего стола macOS', 400)
+                            try:
+                                result = macdesktop.configure(APP.desktop, d, op, body.get('password'))
+                                if op == 'setup' and d.get('driver') == 'ssh':
+                                    APP.rdstream.remember_mac(d)
+                                st.add_event(did, d.get('name'), 'info', 'рабочий стол macOS: ' + ('подключение настроено' if op == 'setup' else 'подключение удалено'))
+                                return self.send(result)
+                            except DriverError as e:
+                                return self.err(str(e), 400)
                         if d.get('driver') == 'windows' and not DEMO and op in ('network-status', 'network-setup'):
                             if not self.need_admin():
                                 return

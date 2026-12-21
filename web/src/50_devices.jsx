@@ -228,6 +228,7 @@ function VpnBlock({ f, set }) {
 
 function DeviceEditor({ device, onClose, onCreated, preset }) {
   const { data, refresh } = useApp(); const toast = useToast(); const confirm = useConfirm();
+  const [remoteInvite, setRemoteInvite] = useState(false);
   const [drvId, setDrvId] = useState(device ? device.driver : (preset && preset.driver) || new URLSearchParams(location.search).get('adddrv') || null);      // ?add=1&adddrv=openwrt — for tests
   const catalogEntry = id => DEVICE_CATALOG.flatMap(g => g.items).find(i => i.driver === id && !i.preset) || null;
   const [entry, setEntry] = useState(() => (!device && preset && preset.driver ? catalogEntry(preset.driver) : null));   // catalog entry → the «что нужно сделать» steps
@@ -249,6 +250,9 @@ function DeviceEditor({ device, onClose, onCreated, preset }) {
     setDrvId(c.driver); setEntry(catalogEntry(c.driver));
   };
   if (!drvId) return <Modal title={(DEVICE_CATALOG.find(g => g.id === grp) || {}).title || 'Новое устройство'} wide onClose={onClose} onBack={grp ? () => setGrp(null) : null}>
+    {remoteInvite ? <RemotePcInvite onClose={() => setRemoteInvite(false)} /> : null}
+    <div className="row wrap">{['macos','windows'].map(os => <Btn key={os} icon="pc" onClick={() => {setDrvId('agentpc'); setEntry(null); setF(x => ({...x, platform: os, location: 'remote', noHealth: true, kind: 'pc'}));}}>Добавить {os === 'macos' ? 'Mac' : 'Windows'} без SSH</Btn>)}
+      <Btn icon="pc" onClick={() => setRemoteInvite(true)}>Добавить по ссылке</Btn></div>
     <DetectBox onPick={pick} />
     <div className="dim" style={{ fontSize: 14 }}>…или выберите вручную, что это за устройство:</div>
     <CatalogPick grp={grp} setGrp={setGrp} onPick={i => { setEntry(i); setDrvId(i.driver); if (i.preset) setF(x => ({ ...x, ...i.preset })); }} />
@@ -311,6 +315,11 @@ function DeviceEditor({ device, onClose, onCreated, preset }) {
   };
   if (token) return <AgentInstall token={token.token} onClose={onClose} />;
 
+  if (!device && drvId === 'agentpc') return <Modal title={'Новый компьютер · ' + (f.platform === 'macos' ? 'macOS' : 'Windows')} onClose={onClose} onBack={toPicker}>
+    <Field label="Название"><input className="input" value={f.name} onChange={e => set('name',e.target.value)} /></Field>
+    <p>IP, логин и пароль не нужны. После сохранения откройте «Плагины → Удалённый рабочий стол» для установки агента.</p>
+    <Btn kind="primary" onClick={save}>Сохранить карточку</Btn>
+  </Modal>;
   return <Modal title={device ? 'Настройки устройства' : (entry && entry.title) || drv.title} wide onClose={onClose} onBack={device ? null : toPicker} icon={<KindIcon kind={f.kind || drv.kind} name={f.name} />}
     footer={<>{device ? <Btn kind="danger" icon="trash" onClick={del}>Удалить</Btn> : <Btn onClick={toPicker}>Назад</Btn>}<div className="grow" />
       {drvId !== 'agent' ? <Btn onClick={doTest} busy={test && test.busy}>Проверить</Btn> : null}<Btn kind="primary" onClick={save}>Сохранить</Btn></>}>

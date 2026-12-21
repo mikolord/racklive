@@ -4,6 +4,7 @@ watches that network on its own, and PUSHES what it sees to this one over one ou
 Here, in the centre: a site has a name and a secret key; what the collector sends becomes ordinary devices of type «site_node» (marked with the site's name, drawn as remote
 devices on the map, counted by the health check and the alerts). Nothing from the remote place can reach into this installation: the key only lets it deliver data."""
 import base64, json, re, secrets, time
+from contextlib import nullcontext
 
 from .auth import same_secret
 
@@ -84,11 +85,19 @@ class Sites:
         if not s:
             raise ValueError('нет такой площадки')
         for d in self._devices(sid):
-            self.app.store.delete_device(d['id'])
-            self.app.states.pop(d['id'], None)
+            self._delete_device(d['id'])
         self.app.store.cfg['sites'] = [x for x in self.items if x['id'] != sid]
         self.app.store.save()
         self.app.store.add_event(None, 'Площадки', 'info', f"площадка «{s['name']}» удалена вместе с её устройствами")
+
+    def _delete_device(self, did):
+        # The site may report the same device key again later. Remove permissions bound to the old card.
+        hub = getattr(self.app, 'rdstream', None)
+        with hub.lock if hub else nullcontext():
+            self.app.store.delete_device(did)
+            if hub:
+                hub.forget_device(did)
+        self.app.states.pop(did, None)
 
     def ingest(self, token, body, ip):
         """what a collector sent → the site's devices. Returns the answer for the collector. Raises PermissionError (bad key) / ValueError (bad data)."""
@@ -136,8 +145,7 @@ class Sites:
             self.app.apply_state(d, state)
         for d in self._devices(site['id']):                 # a device that is gone from the remote place is gone here too
             if d.get('siteKey') not in keys:
-                st.delete_device(d['id'])
-                self.app.states.pop(d['id'], None)
+                self._delete_device(d['id'])
         site.update(last=int(now), version=str(body.get('version') or '')[:20], ip=ip, count=len(keys))
         st.save()
         return {'ok': True, 'poll': int(st.cfg['settings'].get('poll') or 60), 'devices': len(keys)}

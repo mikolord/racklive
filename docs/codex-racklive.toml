@@ -1,0 +1,4 @@
+[mcp_servers.racklive]
+command = "python3"
+args = ["/absolute/path/to/racklive/tools/racklive_mcp.py"]
+tool_timeout_sec = 90

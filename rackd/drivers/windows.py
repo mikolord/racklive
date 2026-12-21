@@ -24,7 +24,8 @@ class WindowsHost(Driver):
 
     def plugins(self, cfg):
         from ..windesktop import CARD
-        return {'plugins': [dict(CARD)]}  # application fills the managed installation's status
+        from .. import rdstream
+        return {'plugins': [dict(CARD), rdstream.card_template('windows')]}  # application fills the managed installation's status
 
     def _ps(self, cfg, script, timeout=60):
         return _ssh.SSHHost()._run(cfg, winhost.PRELUDE + script if not script.startswith(winhost.PRELUDE) else script, timeout=timeout, remote=winhost.REMOTE)

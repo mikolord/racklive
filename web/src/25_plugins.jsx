@@ -16,7 +16,7 @@ function PluginsTab({ device }) {
     <Hint id="plugins">Дополнения, которые ставятся прямо на это устройство. Rack Live сам проверяет, что уже есть, и подсказывает, чего не хватает.
       Перед любым изменением спросит подтверждение и покажет журнал установки.</Hint>
     {st.entwareAccess && st.entwareAccess.entware ? <EntwareAccess a={st.entwareAccess} device={device} reload={load} /> : null}
-    {st.plugins.map(p => <PluginCard key={p.id} p={p} st={st} device={device} open={open === p.id} toggle={() => setOpen(open === p.id ? null : p.id)}
+    {st.plugins.filter(p => p.kind !== 'desktop' || !st.plugins.some(x => x.kind === 'fastdesktop')).map(p => <PluginCard key={p.id} p={p} st={st} device={device} open={open === p.id || (open === 'desktop' && p.id === 'fastdesktop')} toggle={() => setOpen(open === p.id || (open === 'desktop' && p.id === 'fastdesktop') ? null : p.id)}
       reload={load} openPlugin={setOpen} />)}
   </>;
 }
@@ -70,7 +70,7 @@ function PluginCard({ p, st, device, open, toggle, reload, openPlugin }) {
   return <div className={'card plugin' + (open ? ' open' : '')}>
     <button type="button" className="plugin-head" onClick={toggle}>
       <div className="ico-circle"><Icon name={p.icon} size={18} /></div>
-      <div className="grow" style={{ minWidth: 0, textAlign: 'left' }}><div className="row" style={{ gap: 8 }}><b>{p.title}</b><PluginBadge p={p} /></div>
+      <div className="grow" style={{ minWidth: 0, textAlign: 'left' }}><div className="row" style={{ gap: 8 }}><b>{p.kind === 'fastdesktop' ? 'Удалённый рабочий стол' : p.title}</b><PluginBadge p={p} /></div>
         <div className="dim" style={{ fontSize: 12.5, lineHeight: 1.4, marginTop: 2 }}>{p.description}</div></div>
       <Icon name="chevron" size={16} style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s', flexShrink: 0 }} />
     </button>
@@ -88,7 +88,8 @@ function PluginCard({ p, st, device, open, toggle, reload, openPlugin }) {
       {p.kind === 'collector' ? <CollectorPlugin p={p} device={device} reload={reload} /> : null}
       {p.kind === 'community' ? <CommunityPlugin p={p} device={device} reload={reload} /> : null}
       {p.kind === 'snapshot' ? <SnapshotPlugin p={p} device={device} reload={reload} /> : null}
-      {p.kind === 'desktop' ? <DesktopPlugin p={p} device={device} reload={reload} /> : null}
+      {p.kind === 'fastdesktop' ? <FastDesktopPlugin p={p} device={device} reload={reload} legacy={st.plugins.find(x => x.kind === 'desktop')} /> : null}
+      {p.kind === 'desktop' ? (p.platform === 'macos' ? <MacDesktopPlugin p={p} device={device} reload={reload} /> : <DesktopPlugin p={p} device={device} reload={reload} />) : null}
     </div> : null}
   </div>;
 }
@@ -142,7 +143,7 @@ function DesktopPlugin({ p, device, reload }) {
     <div className="dim" style={{ fontSize: 13 }}>На ПК нужен рабочий SSH с правами администратора. Устанавливается только сервер TightVNC; VNC принимает подключения только внутри ПК. Экран идёт через зашифрованный SSH-канал.</div>
     {p.warning ? <div className="err-note">{p.warning}</div> : null}
     <div className="row wrap">
-      {p.ready ? <a className="btn primary" href={'/desktop.html?device=' + encodeURIComponent(device.id)} target={navigator.standalone || window.matchMedia('(display-mode: standalone)').matches ? '_self' : '_blank'} rel="noopener"><Icon name="pc" size={17} />Открыть рабочий стол</a> : null}
+      {p.ready ? <a className="btn primary" href={'/desktop.html?device=' + encodeURIComponent(device.id) + '&engine=vnc'} target={navigator.standalone || window.matchMedia('(display-mode: standalone)').matches ? '_self' : '_blank'} rel="noopener"><Icon name="pc" size={17} />Открыть рабочий стол</a> : null}
       {(!p.installed || p.managed) ? <Btn icon="download" kind={p.ready ? '' : 'primary'} busy={busy} disabled={p.demo || busy} onClick={() => run('install')}>{p.installed ? 'Восстановить' : 'Установить'}</Btn> : null}
       {p.managed && p.installed ? <Btn icon="trash" kind="danger" disabled={busy} onClick={() => run('remove')}>Удалить</Btn> : null}
       <Btn icon="refresh" disabled={busy} onClick={reload}>Обновить состояние</Btn>
@@ -1260,4 +1261,33 @@ function DomainsEditor({ t, call, onClose, onDone }) {
     <div className="dim" style={{ fontSize: 13.5 }}>Новый список заменит текущий ({t.domains} сайтов). Пустой список — выключить маршрутизацию через этот туннель.</div>
     <textarea className="input mono" rows={10} value={text} onChange={e => setText(e.target.value)} placeholder={'youtube.com\ngooglevideo.com'} style={{ fontSize: 12 }} />
   </Modal>;
+}
+
+function MacDesktopPlugin({ p, device, reload }) {
+  const { data } = useApp(); const toast = useToast(), confirm = useConfirm();
+  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [link, setLink] = useState('');
+  const call = body => api(`/api/devices/${device.id}/plugins`, { method: 'POST', body: { plugin: 'desktop', ...body } });
+  const setup = async () => {
+    setBusy(true); try { const r = await call({ op: 'setup', password }); setPassword(''); toast(r.message); reload(); }
+    catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!await confirm('Удалить подключение Mac из Rack Live? Общий экран на Mac останется включённым.', { danger: true, ok: 'Удалить' })) return;
+    setBusy(true); try { const r = await call({ op: 'remove' }); toast(r.message); reload(); } catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  };
+  const app = async () => {
+    setBusy(true); try { const label = (data.labels || {})['d:' + device.id] || device.name || 'Mac'; const icons = await desktopAppIcons(device, data, label);
+      const r = await api('/api/desktop/app', { method: 'POST', body: { device: device.id, name: nameNoFlag(label), icons } }); setLink(new URL(r.installUrl, location.origin).href);
+    } catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  };
+  return <div className="col" style={{ gap: 12 }}>
+    <div className="device-setup-note"><b>Подготовь Mac</b><ol className="steps"><li>На Mac открой «Системные настройки → Основные → Общий доступ» и включи «Общий экран».</li><li>В настройках общего экрана включи доступ для VNC с отдельным паролем до 8 символов.</li><li>Введи этот пароль ниже. Подключение Rack Live к Mac идёт через SSH.</li></ol><small>Встроенный VNC macOS может быть доступен другим устройствам в локальной сети. Не открывай его порт в интернет и используй отдельный пароль.</small></div>
+    {p.warning ? <div className="err-note">{p.warning}</div> : null}
+    <Field label="Пароль VNC на Mac" hint="1–8 латинских символов, цифр или знаков ASCII. Пароль SSH не меняется."><input className="input" type="password" autoComplete="new-password" maxLength={8} value={password} onChange={e => setPassword(e.target.value)} /></Field>
+    <div className="row wrap" style={{ gap: 8 }}><Btn kind="primary" disabled={busy || !password} onClick={setup}>{p.installed ? 'Обновить пароль' : 'Подключить'}</Btn>
+      {p.ready ? <a className="btn primary" href={'/desktop.html?device=' + encodeURIComponent(device.id) + '&engine=vnc'} target={navigator.standalone || window.matchMedia('(display-mode: standalone)').matches ? '_self' : '_blank'} rel="noopener">Открыть рабочий стол</a> : null}
+      {p.installed ? <Btn kind="danger" disabled={busy} onClick={remove}>Удалить подключение</Btn> : null}<Btn disabled={busy} onClick={reload}>Обновить состояние</Btn><Btn disabled={busy || !p.ready} onClick={app}>Установить отдельно</Btn></div>
+    {link ? <div className="device-setup-note"><b>Открой ссылку в Safari и добавь на экран «Домой»</b><DesktopSnippet text={link} /></div> : null}
+    <small className="dim3">noVNC · встроенный общий экран macOS · SSH. Звук и передача файлов не поддерживаются.</small>
+  </div>;
 }

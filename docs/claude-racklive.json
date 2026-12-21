@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "racklive": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "/absolute/path/to/racklive/tools/racklive_mcp.py"
+      ]
+    }
+  }
+}

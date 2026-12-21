@@ -48,7 +48,7 @@ function DeviceSheet({ device, onClose, initialTab, initialPort, popup }) {
   if ((st.services || []).length || (st.entities || []).length) tabs.push({ id: 'services', label: st.entities ? 'Управление' : DOCKER_DRIVERS.includes(device.driver) ? `Docker · ${st.services.length}` : `Сервисы · ${st.services.length}` });
   if (admin && DISK_DRIVERS.includes(device.driver)) tabs.push({ id: 'smart', label: 'Диски' });
 if (admin && drv && drv.backup) tabs.push({ id: 'config', label: 'Конфигурация' });
-  if (admin && drv && drv.plugins) tabs.push({ id: 'plugins', label: 'Плагины' });
+  if (admin && ((drv && drv.plugins) || (device.driver === 'site_node' && ['macos','windows','agentpc'].includes(device.origDriver)))) tabs.push({ id: 'plugins', label: 'Плагины' });
   const [tab, setTab] = useState(initialTab && tabs.find(t => t.id === initialTab) ? initialTab : tabs.find(t => t.id === 'camera') ? 'camera' : 'overview');
   return <Sheet onClose={onClose} tab={tab} setTab={setTab} tabs={tabs} popup={popup}
     head={<div className="col" style={{ gap: 10 }}>
