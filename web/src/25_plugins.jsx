@@ -96,22 +96,8 @@ function PluginCard({ p, st, device, open, toggle, reload, openPlugin }) {
 
 function DesktopPlugin({ p, device, reload }) {
   const confirm = useConfirm(), toast = useToast();
-  const { data } = useApp();
   const [busy, setBusy] = useState(false), [stage, setStage] = useState(''), [result, setResult] = useState(null);
   const call = body => api(`/api/devices/${device.id}/plugins`, { method: 'POST', body: { plugin: 'desktop', ...body } });
-  const prepareApp = async () => {
-    setBusy(true);
-    try {
-      const label = (data.labels || {})['d:' + device.id] || device.name || 'Компьютер';
-      const icons = await desktopAppIcons(device, data, label);
-      const r = await api('/api/desktop/app', { method: 'POST', body: { device: device.id, name: nameNoFlag(label), icons } });
-      const url = r.installUrl || r.url.replace('/desktop-app/', '/desktop-install/');
-      setAppLink(new URL(url, location.origin).href);
-      toast('Ссылка готова: скопируй её и открой в Safari или другом браузере');
-    } catch (e) { toast(e.message || 'Не удалось подготовить приложение', true); }
-    finally { setBusy(false); }
-  };
-  const [appLink, setAppLink] = useState('');
   const [network, setNetwork] = useState(null);
   const networkCheck = async setup => {
     if (setup && !(await confirm('Сохранить Host и Origin в существующем правиле Rack Live на домашнем Keenetic? Новые порты и правила не создаются. Остальные сайты и настройки роутера не меняются.', { ok: 'Настроить' }))) return;
@@ -147,11 +133,8 @@ function DesktopPlugin({ p, device, reload }) {
       {(!p.installed || p.managed) ? <Btn icon="download" kind={p.ready ? '' : 'primary'} busy={busy} disabled={p.demo || busy} onClick={() => run('install')}>{p.installed ? 'Восстановить' : 'Установить'}</Btn> : null}
       {p.managed && p.installed ? <Btn icon="trash" kind="danger" disabled={busy} onClick={() => run('remove')}>Удалить</Btn> : null}
       <Btn icon="refresh" disabled={busy} onClick={reload}>Обновить состояние</Btn>
-      <Btn icon="phone" disabled={p.demo || busy || !p.ready} busy={busy} onClick={prepareApp}>Установить рабочий стол отдельно</Btn>
     </div>
-    {appLink ? <div className="device-setup-note"><b>Установить на экран «Домой»</b><p>Скопируй ссылку, открой Safari отдельно и вставь её в адресную строку. Затем «Поделиться → На экран “Домой”». Rack Live не будет автоматически открывать Windows.</p><DesktopSnippet text={appLink} /><a className="btn" href={appLink} target="_blank" rel="noopener">Открыть страницу установки</a></div> : null}
     {p.demo ? <div className="dim3">В демо установка и подключение выключены.</div> : null}
-    <small className="dim3">Отдельное приложение открывает только этот ПК. Имя и иконка берутся с карты при подготовке. На iPhone добавь открывшуюся страницу через «Поделиться → На экран “Домой”», на Android — «Установить приложение». Нужен HTTPS. После переименования или смены иконки подготовь приложение повторно; старый ярлык может потребоваться переустановить.</small>
     <DesktopAccessGuide />
     <div className="device-setup-note">
       <b>Доступ через домен Keenetic</b>
@@ -166,6 +149,34 @@ function DesktopPlugin({ p, device, reload }) {
     {busy ? <div className="row dim"><span className="spin-dot" />{stage}</div> : null}
     {result ? <div className={result.ok ? 'device-setup-note' : 'err-note'}>{result.message}{result.rebootSuggested ? ' Windows рекомендует перезагрузку — автоматически она не выполняется.' : ''}</div> : null}
     <small className="dim3">Открытый движок: TightVNC 2.x (GPL) и noVNC (MPL). Передача файлов и звук в этой версии не включены.</small>
+  </div>;
+}
+
+function DesktopAppInstall({ device }) {
+  const { data } = useApp();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const prepareApp = async () => {
+    setBusy(true);
+    try {
+      const label = (data.labels || {})['d:' + device.id] || device.name || 'Компьютер';
+      const icons = await desktopAppIcons(device, data, label);
+      const r = await api('/api/desktop/app', { method: 'POST', body: { device: device.id, name: nameNoFlag(label), icons } });
+      const url = r.url + '?install=1';
+      setAppLink(new URL(url, location.origin).href);
+    } catch (e) { toast(e.message || 'Не удалось подготовить приложение', true); }
+    finally { setBusy(false); }
+  };
+  const [appLink, setAppLink] = useState('');
+  return <div className="device-setup-note">
+    <Btn icon="phone" busy={busy} onClick={prepareApp}>Установить рабочий стол отдельно</Btn>
+    {appLink ? <div className="col" style={{gap: 8, marginTop: 10}}>
+      <b>{nameNoFlag(device.name)} · отдельный ярлык</b>
+      <a className="btn primary" href={appLink} target="_blank" rel="noopener">Открыть страницу установки</a>
+      <span>На iPhone откройте ссылку в Safari и выберите «Поделиться → На экран Домой». На компьютере откройте меню браузера и установите приложение.</span>
+      <DesktopSnippet text={appLink} />
+      <small>Ярлык открывает только этот компьютер. Для подключения нужен вход в Rack Live.</small>
+    </div> : null}
   </div>;
 }
 
@@ -1264,8 +1275,8 @@ function DomainsEditor({ t, call, onClose, onDone }) {
 }
 
 function MacDesktopPlugin({ p, device, reload }) {
-  const { data } = useApp(); const toast = useToast(), confirm = useConfirm();
-  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [link, setLink] = useState('');
+  const toast = useToast(), confirm = useConfirm();
+  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false);
   const call = body => api(`/api/devices/${device.id}/plugins`, { method: 'POST', body: { plugin: 'desktop', ...body } });
   const setup = async () => {
     setBusy(true); try { const r = await call({ op: 'setup', password }); setPassword(''); toast(r.message); reload(); }
@@ -1275,19 +1286,13 @@ function MacDesktopPlugin({ p, device, reload }) {
     if (!await confirm('Удалить подключение Mac из Rack Live? Общий экран на Mac останется включённым.', { danger: true, ok: 'Удалить' })) return;
     setBusy(true); try { const r = await call({ op: 'remove' }); toast(r.message); reload(); } catch (e) { toast(e.message, true); } finally { setBusy(false); }
   };
-  const app = async () => {
-    setBusy(true); try { const label = (data.labels || {})['d:' + device.id] || device.name || 'Mac'; const icons = await desktopAppIcons(device, data, label);
-      const r = await api('/api/desktop/app', { method: 'POST', body: { device: device.id, name: nameNoFlag(label), icons } }); setLink(new URL(r.installUrl, location.origin).href);
-    } catch (e) { toast(e.message, true); } finally { setBusy(false); }
-  };
   return <div className="col" style={{ gap: 12 }}>
     <div className="device-setup-note"><b>Подготовь Mac</b><ol className="steps"><li>На Mac открой «Системные настройки → Основные → Общий доступ» и включи «Общий экран».</li><li>В настройках общего экрана включи доступ для VNC с отдельным паролем до 8 символов.</li><li>Введи этот пароль ниже. Подключение Rack Live к Mac идёт через SSH.</li></ol><small>Встроенный VNC macOS может быть доступен другим устройствам в локальной сети. Не открывай его порт в интернет и используй отдельный пароль.</small></div>
     {p.warning ? <div className="err-note">{p.warning}</div> : null}
     <Field label="Пароль VNC на Mac" hint="1–8 латинских символов, цифр или знаков ASCII. Пароль SSH не меняется."><input className="input" type="password" autoComplete="new-password" maxLength={8} value={password} onChange={e => setPassword(e.target.value)} /></Field>
     <div className="row wrap" style={{ gap: 8 }}><Btn kind="primary" disabled={busy || !password} onClick={setup}>{p.installed ? 'Обновить пароль' : 'Подключить'}</Btn>
       {p.ready ? <a className="btn primary" href={'/desktop.html?device=' + encodeURIComponent(device.id) + '&engine=vnc'} target={navigator.standalone || window.matchMedia('(display-mode: standalone)').matches ? '_self' : '_blank'} rel="noopener">Открыть рабочий стол</a> : null}
-      {p.installed ? <Btn kind="danger" disabled={busy} onClick={remove}>Удалить подключение</Btn> : null}<Btn disabled={busy} onClick={reload}>Обновить состояние</Btn><Btn disabled={busy || !p.ready} onClick={app}>Установить отдельно</Btn></div>
-    {link ? <div className="device-setup-note"><b>Открой ссылку в Safari и добавь на экран «Домой»</b><DesktopSnippet text={link} /></div> : null}
+      {p.installed ? <Btn kind="danger" disabled={busy} onClick={remove}>Удалить подключение</Btn> : null}<Btn disabled={busy} onClick={reload}>Обновить состояние</Btn></div>
     <small className="dim3">noVNC · встроенный общий экран macOS · SSH. Звук и передача файлов не поддерживаются.</small>
   </div>;
 }

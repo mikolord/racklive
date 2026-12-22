@@ -25,7 +25,7 @@ from . import windesktop, macdesktop, rdstream, rdinstall
 from .store import Store
 from .util import DriverError
 
-VERSION = '2.66.5'
+VERSION = '2.66.6'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.environ.get('RL_WEB', os.path.join(ROOT, 'web'))
 DATA = os.environ.get('RL_DATA', os.path.join(ROOT, 'data'))
@@ -1565,7 +1565,7 @@ class Handler(BaseHTTPRequestHandler):
     def rdagent_get(self, path):
         """installer script and package: open only with a live one-time code (the same code the agent then binds with)"""
         route = path.split('?')[0]
-        if route not in ('/api/rdagent/install.ps1', '/api/rdagent/install.sh', '/api/rdagent/pkg.zip', '/api/rdagent/join'):
+        if route not in ('/api/rdagent/windows.zip', '/api/rdagent/install.ps1', '/api/rdagent/install.sh', '/api/rdagent/pkg.zip', '/api/rdagent/join'):
             return False
         hub = APP.rdstream
         ip = self.client_ip()
@@ -1585,12 +1585,21 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/api/rdagent/join':
             self.send_html(rdinstall.join_page(base, code, meta['until'], meta.get('name') or '', insecure=not https and meta.get('insecure', False), platform=meta.get('platform')))
             return True
-        if route == '/api/rdagent/pkg.zip':
+        if route == '/api/rdagent/windows.zip':
+            if not https or meta.get('platform') not in (None, 'windows') or meta.get('service'):
+                self.err('Нужна HTTPS-ссылка для Windows', 400)
+                return True
+            body, ctype = rdinstall.windows_bundle(base, code), 'application/zip'
+        elif route == '/api/rdagent/pkg.zip':
             body, ctype = rdinstall.package_zip(VERSION), 'application/zip'
         else:
             maker = rdinstall.install_ps1 if route.endswith('.ps1') else rdinstall.install_sh
             body, ctype = maker(base, code, meta['platform'] or ('windows' if route.endswith('.ps1') else 'macos'), insecure=not https and meta.get('insecure', False), version=VERSION, service=bool(meta.get('service'))).encode('utf-8'), 'text/plain; charset=utf-8'
+        if route.endswith('.ps1'):
+            body = b'\xef\xbb\xbf' + body  # Windows PowerShell 5.1 expects a BOM for UTF-8 files.
         self.send_response(200)
+        if route == '/api/rdagent/windows.zip':
+            self.send_header('Content-Disposition', 'attachment; filename="RackLive-Windows.zip"')
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
@@ -1880,7 +1889,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/desktop-(?:app|install)/([0-9a-f]{32})/(manifest.webmanifest|icon-(?:192|512).png|sw.js)?', path)
         if not m:
             return False
-        item = APP.desktop.find_app(m.group(1), APP.store.cfg['devices'])
+        item = APP.desktop.find_app(m.group(1), APP.store.cfg['devices'], self.desktop_platform)
         if not item:
             self.err('приложение не найдено', 404)
             return True

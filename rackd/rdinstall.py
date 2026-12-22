@@ -5,6 +5,7 @@ Windows:  install.ps1 → %LOCALAPPDATA%\\RackLiveAgent  (Python runtime + ffmpe
 macOS:    install.sh  → ~/Library/Application Support/RackLiveAgent, LaunchAgent; ffmpeg is taken from the system (Homebrew) — see MAC_FFMPEG.
 No administrator rights are needed on either system. Nothing is installed system-wide, uninstall = `rl_agent.py uninstall` + delete the folder."""
 import io
+import json
 import os
 import zipfile
 
@@ -73,6 +74,15 @@ def _q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
+def windows_bundle(base, code):
+    """The executable is unchanged. Only the single-use invitation varies."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+        z.write(os.path.join(ROOT, 'web', 'RackLiveAgent.exe'), 'RackLiveAgent.exe')
+        z.writestr('racklive-invite.json', json.dumps({'url': base + '/api/rdagent/join?code=' + code}))
+    return buf.getvalue()
+
+
 def install_ps1(base, code, platform='windows', insecure=False, version='dev', service=False):
     if platform != 'windows':
         return "Write-Host 'Эта команда для Windows. Для Mac используй команду для macOS из Rack Live.'; exit 1\n"
@@ -81,6 +91,7 @@ def install_ps1(base, code, platform='windows', insecure=False, version='dev', s
     py, ff = VENDOR['python-windows'], VENDOR['ffmpeg-windows']
     lan = ' --allow-insecure-lan' if insecure else ''
     return f'''# Rack Live — установка агента быстрого рабочего стола (Windows). Права администратора не нужны.
+param([string]$ConfirmedServer = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -93,9 +104,13 @@ function Get-Verified($url, $sha, $file) {{
   $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
   if ($actual -ne $sha) {{ Remove-Item $file -Force; throw "Контрольная сумма не совпала для $url — файл отклонён." }}
 }}
+if ($ConfirmedServer -and $ConfirmedServer -ne $base) {{ throw 'Адрес сервера изменился.' }}
+if (-not $ConfirmedServer) {{
 Add-Type -AssemblyName System.Windows.Forms
 $answer = [System.Windows.Forms.MessageBox]::Show("Install Rack Live from $base and start at sign-in? Its operator can see and control your desktop. This replaces any previous pairing.", "Rack Live", "YesNo", "Warning", "Button2")
 if ($answer -ne 'Yes') {{ throw 'Установка отменена.' }}
+}}
+Write-Output 'RL_STEP:download'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $tmp = Join-Path $env:TEMP ('rlagent-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -103,12 +118,14 @@ try {{
   # 1. the agent itself, from this Rack Live (the one-time code opens the download)
   Invoke-WebRequest -UseBasicParsing -Uri "$base/api/rdagent/pkg.zip?code=$code" -OutFile "$tmp\\agent.zip"
   Expand-Archive "$tmp\\agent.zip" "$tmp\\app" -Force
+Write-Output 'RL_STEP:runtime'
   # 2. Python runtime (python-build-standalone), pinned
   if (-not (Test-Path "$dir\\python\\python.exe")) {{
     Get-Verified {_q(py['url'])} {_q(py['sha256'])} "$tmp\\python.tar.gz"
     tar -xzf "$tmp\\python.tar.gz" -C $dir
     if (-not (Test-Path "$dir\\python\\python.exe")) {{ throw 'Python не распакован' }}
   }}
+Write-Output 'RL_STEP:ffmpeg'
   # 3. ffmpeg (capture and H.264 encoder), pinned
   if (-not (Test-Path "$dir\\ffmpeg.exe")) {{
     Get-Verified {_q(ff['url'])} {_q(ff['sha256'])} "$tmp\\ffmpeg.zip"
@@ -118,8 +135,10 @@ try {{
     if (-not (Test-Path "$dir\\ffmpeg.exe")) {{ throw 'ffmpeg.exe не найден в архиве' }}
   }}
   $py = "$dir\\python\\python.exe"
+Write-Output 'RL_STEP:enroll'
   & $py -I "$tmp\\app\\rl_agent.py" enroll --server $base --code $code{lan}
   if ($LASTEXITCODE -ne 0) {{ throw 'Привязка не удалась. Проверьте приглашение.' }}
+Write-Output 'RL_STEP:autostart'
 Get-ScheduledTask -TaskName RackLiveAgent -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
 Get-Process pythonw,python -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like "$dir\\*" }} | Stop-Process -Force -ErrorAction SilentlyContinue
   if (Test-Path "$dir\\app") {{ Move-Item "$dir\\app" "$tmp\\previous" }}
@@ -128,6 +147,7 @@ Get-Process pythonw,python -ErrorAction SilentlyContinue | Where-Object {{ $_.Pa
 & $py -I "$dir\\app\\rl_agent.py" install
 if ($LASTEXITCODE -ne 0) {{ throw 'Автозапуск не настроен.' }}
 Write-Host ''
+Write-Output 'RL_STEP:done'
 Write-Host 'Готово. Компьютер появится в Rack Live как «в сети» через несколько секунд.'
 Write-Host 'Проверка:  & "$dir\\python\\python.exe" -I "$dir\\app\\rl_agent.py" doctor'
 '''
@@ -275,7 +295,7 @@ button{{font:inherit;border:0;border-radius:12px;padding:11px 16px;background:va
 <p>Установщик добавит небольшую программу-агент. Пока она работает, <b>оператор Rack Live сможет видеть экран этого компьютера и управлять мышью и клавиатурой</b> по защищённому соединению (HTTPS). Открывать порты и менять настройки роутера не нужно.
 Агент ставится только для твоего пользователя, права администратора не нужны. Если не уверен — не запускай установку.</p></div>
 <div class="tabs"><button id="t-win" type="button">Windows</button><button id="t-mac" type="button" class="alt">macOS</button></div>
-<div id="win" class="card"><h2>Windows</h2><a download href="/RackLiveAgent.exe">Скачать Rack Live Agent для Windows</a><p>Запусти приложение, вставь ссылку приглашения и проверь адрес сервера перед подтверждением.</p><button data-copy="invite">Скопировать приглашение</button><details><summary>Вариант для PowerShell</summary><a download="RackLive.ps1" href="/api/rdagent/install.ps1?code={e(code)}">Скачать установщик Windows (.ps1)</a><p>Запусти через PowerShell от своего имени. Не отключай системные ограничения запуска.</p></details><details><summary>Установка через консоль</summary><ol><li>Нажми «Пуск», набери <b>PowerShell</b> и нажми Enter.</li><li>Скопируй команду и вставь её в окно (правая кнопка мыши).</li><li>Нажми Enter и подожди 1–2 минуты. Окно можно закрыть, когда напишет «Готово».</li></ol>
+<div id="win" class="card"><h2>Windows</h2><a download="RackLive-Windows.zip" href="/api/rdagent/windows.zip?code={e(code)}">Скачать для Windows (.zip)</a><ol><li>В Проводнике нажми «Извлечь всё» и открой полученную папку.</li><li>Запусти <b>RackLiveAgent.exe</b> рядом с файлом приглашения. Ссылка уже внутри.</li><li>Проверь сервер, подтверди доступ и нажми «Подключить».</li></ol><p>Архив содержит личное одноразовое приглашение. Не пересылай его другим людям. После установки удали архив и распакованную папку.</p><details><summary>Вариант для PowerShell</summary><a download="RackLive.ps1" href="/api/rdagent/install.ps1?code={e(code)}">Скачать установщик Windows (.ps1)</a><p>Запусти через PowerShell от своего имени. Не отключай системные ограничения запуска.</p></details><details><summary>Установка через консоль</summary><ol><li>Нажми «Пуск», набери <b>PowerShell</b> и нажми Enter.</li><li>Скопируй команду и вставь её в окно (правая кнопка мыши).</li><li>Нажми Enter и подожди 1–2 минуты. Окно можно закрыть, когда напишет «Готово».</li></ol>
 <pre id="c-win">{e(cmds['windows'])}</pre><button type="button" data-copy="c-win">Копировать команду</button></details>
 <p class="dim">Удалить агента потом: <code>{e(win_un)}</code></p></div>
 <div id="mac" class="card" hidden><h2>macOS</h2><a download href="/RackLiveAgent.zip">Скачать Rack Live Agent для Mac</a><p>Распакуй архив, открой приложение и вставь ссылку приглашения.</p><span hidden id="invite">{e(base)}/api/rdagent/join?code={e(code)}</span><button data-copy="invite">Скопировать приглашение</button><details><summary>Установка через консоль</summary><ol><li>Открой программу <b>Терминал</b> (Spotlight → «Терминал»).</li><li>Скопируй команду, вставь и нажми Enter.</li><li>После установки macOS попросит разрешения «Запись экрана» и «Универсальный доступ» — их нужно включить в «Системные настройки → Конфиденциальность».</li></ol>

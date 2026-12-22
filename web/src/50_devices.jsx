@@ -1,12 +1,16 @@
 /* Devices list and the add / edit wizard */
-const DEV_SORTS = [['group', 'По площадкам'], ['name', 'По имени'], ['status', 'Сначала проблемы']];
+const DEV_SORTS = [['newest', 'Сначала новые'], ['group', 'По площадкам'], ['name', 'По имени'], ['status', 'Сначала проблемы']];
 function DevicesView() {
   const { data, admin, edit, openDevice, openEditor } = useApp();
   // two tabs «Локальные / Удалённые» (+ «Все»); «только с проблемами» is a switch in the menu
   const [loc, setLoc] = useState(() => { const v = lsGet('rl_dev_loc', 'all'); return ['all', 'local', 'remote'].includes(v) ? v : 'all'; });
-  const [onlyBad, setOnlyBad] = useState(() => lsGet('rl_dev_bad', '0') === '1'); const [sort, setSort] = useState(() => lsGet('rl_dev_sort', 'group'));
+  const [onlyBad, setOnlyBad] = useState(() => lsGet('rl_dev_bad', '0') === '1'); const [sort, setSort] = useState(() => {
+    const saved = lsGet('rl_dev_sort_v2', '') || lsGet('rl_dev_sort', '');
+    if (saved === 'group' && !lsGet('rl_dev_sort_v2', '')) return 'newest';
+    return DEV_SORTS.some(([id]) => id === saved) ? saved : 'newest';
+  });
   const [q, setQ] = useState(''); const [find, setFind] = useState(false); const [menu, setMenu] = useState(false);
-  useEffect(() => { lsSet('rl_dev_loc', loc); lsSet('rl_dev_bad', onlyBad ? '1' : '0'); lsSet('rl_dev_sort', sort); }, [loc, onlyBad, sort]);
+  useEffect(() => { lsSet('rl_dev_loc', loc); lsSet('rl_dev_bad', onlyBad ? '1' : '0'); lsSet('rl_dev_sort_v2', sort); }, [loc, onlyBad, sort]);
   useEffect(() => { if (!menu) return; const close = e => { if (!e.target.closest('.sort-menu, .sort-btn')) setMenu(false); };
     document.addEventListener('pointerdown', close); return () => document.removeEventListener('pointerdown', close); }, [menu]);
   const drvTitle = id => (data.drivers.find(d => d.id === id) || {}).title || id;
@@ -17,12 +21,14 @@ function DevicesView() {
     if (loc === 'local' && d.location === 'remote') return false;
     return !q || [d.name, d.host, (d.state && d.state.summary || {}).ip, d.site].join(' ').toLowerCase().includes(q.toLowerCase());
   }).sort((a, b) => sort === 'name' ? (a.name || '').localeCompare(b.name || '') : sort === 'status' ? bad(b) - bad(a) || (a.name || '').localeCompare(b.name || '') : 0);
+  // The store appends new cards. Reverse only this filtered copy, never the shared state.
+  if (sort === 'newest') list.reverse();
   const sites = sort === 'group' ? [...new Set(data.devices.map(d => d.site).filter(Boolean))] : [];
   const counts = { all: data.devices.length, problems: data.devices.filter(d => bad(d) && !d.healthSkip).length,
     local: data.devices.filter(d => d.location !== 'remote').length, remote: data.devices.filter(d => d.location === 'remote').length };
   const LOC_TABS = [{ value: 'all', label: `Все · ${counts.all}` }, { value: 'local', label: `Локальные · ${counts.local}` }, { value: 'remote', label: `Удалённые · ${counts.remote}` }];
   const [scan, setScan] = useState(() => new URLSearchParams(location.search).get('netscan') === '1');       // «Сканировать сеть» (?netscan=1)
-  const changed = onlyBad || sort !== 'group' || loc !== 'all';
+  const changed = onlyBad || sort !== 'newest' || loc !== 'all';
   return <>
     <Hint id="tools-devices">Устройства — то, с чего Rack Live собирает данные. «Добавить» → выберите тип (роутер, коммутатор, NAS, сервер по SSH…), введите адрес и пароль и нажмите «Проверить» — сразу будет видно, подключается ли.</Hint>
     <div className="dev-tools">
@@ -43,7 +49,7 @@ function DevicesView() {
             <span className="sort-check">{sort === k ? <Icon name="check" size={15} stroke={2.6} /> : null}</span><span className="grow">{l}</span></button>)}
         </div> : null}
       </div>
-      {changed ? <span className="dim" style={{ fontSize: 13 }}>{[loc !== 'all' ? (loc === 'local' ? 'локальные' : 'удалённые') : '', onlyBad ? 'только с проблемами' : '', sort !== 'group' ? DEV_SORTS.find(x => x[0] === sort)[1].toLowerCase() : ''].filter(Boolean).join(' · ')}</span> : null}
+      {changed ? <span className="dim" style={{ fontSize: 13 }}>{[loc !== 'all' ? (loc === 'local' ? 'локальные' : 'удалённые') : '', onlyBad ? 'только с проблемами' : '', sort !== 'newest' ? DEV_SORTS.find(x => x[0] === sort)[1].toLowerCase() : ''].filter(Boolean).join(' · ')}</span> : null}
       <div className="grow" />
       {admin ? <Btn icon="search" title="Найти устройства в сети" onClick={() => setScan(true)}>Сканировать сеть</Btn> : null}
       {admin ? <span data-tour="add-dev" style={{ display: 'inline-flex' }}><Btn kind="primary" icon="plus" onClick={() => openEditor(null)}>Добавить</Btn></span> : null}
@@ -59,7 +65,7 @@ function DevicesView() {
       {loc === 'remote' && !counts.remote ? <>Удалённых устройств пока нет. Это устройства в другом месте: сервер или VPS, роутер на даче, сайт.<br />Нажмите «Добавить» → «Проверка доступности» (агент, сайт) или выберите «Удалённое» в настройках устройства.</>
         : loc === 'local' && !counts.local ? 'Локальных устройств пока нет.' : `Ничего не найдено${onlyBad ? ' — включён фильтр «только с проблемами»' : ''}`}</div> : null}
     {(sites.length ? [...sites, ''] : ['']).map(site => {
-      const items = list.filter(d => (d.site || '') === site); if (!items.length) return null;
+      const items = sites.length ? list.filter(d => (d.site || '') === site) : list; if (!items.length) return null;
       return <div key={site || '_'} style={{ marginBottom: 20 }}>
         {sites.length ? <div className="card-title" style={{ margin: '4px 2px 10px' }}><Icon name="globe" size={14} />{site || 'Локальная сеть'}</div> : null}
         <div className="grid cards">{items.map(d => { const st = d.state || {}; const s = st.summary || {};

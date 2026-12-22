@@ -27,7 +27,7 @@ function RemotePcInvite({ onClose, initialDevice }) {
   const copy = async text => { try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { toast('Выдели текст и скопируй вручную'); } };
   const share = async () => { if (navigator.share) { try { await navigator.share({ text: message }); return; } catch (e) { return; } } copy(message); };
   const joined = made && st ? (st.agents || []).find(a => a.device === made.device.id && a.id !== made.previous) : null;
-  const remote = st ? (st.agents || []) : [];
+  const remote = st ? (st.agents || []).slice().sort((a,b) => (b.created || 0) - (a.created || 0)) : [];
   return <Modal title="Удалённый компьютер по ссылке" onClose={onClose} icon={<Icon name="pc" size={20} />}>
     <div className="col" style={{ gap: 12 }}>
       <div className="device-setup-note">Для компьютера у друга или в другом месте, даже за серым IP. Ты создаёшь ссылку и отправляешь её, человек открывает её на своём компьютере и следует инструкции, после чего компьютер появляется в списке устройств, и им можно управлять с телефона. Роутер настраивать не нужно.</div>

@@ -101,6 +101,15 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(self.manager.find_app(token, []))
         self.assertIsNone(self.manager.find_app(token, [dict(self.device, enabled=False)]))
 
+    def test_pwa_supported_cards(self):
+        token = self.manager.create_app(self.device, 'PC', self.app_icons())['url'].split('/')[-2]
+        for os_name in ('macos', 'windows'):
+            for attrs in (dict(driver='agentpc', platform=os_name), dict(driver='site_node', origDriver=os_name)):
+                card = dict(self.device, **attrs)
+                self.assertIsNotNone(self.manager.find_app(token, [card]))
+                self.assertIsNone(self.manager.find_app(token, [dict(card, enabled=False)]))
+        self.assertIsNone(self.manager.find_app(token, [dict(self.device, driver='site_node', origDriver='router')]))
+
     def test_pwa_rejects_invalid_png_and_dimension(self):
         for pictures in ({}, {'192': 'not png'}, [], dict(self.app_icons(), **{'192': self.app_icons()['512']})):
             with self.subTest(pictures=type(pictures).__name__), self.assertRaises(DriverError):

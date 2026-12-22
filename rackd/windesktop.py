@@ -320,11 +320,19 @@ $r=Get-ItemProperty 'HKLM:\SOFTWARE\TightVNC\Server'
             os.replace(temp, path)
         return {'ok': True, 'url': '/desktop-app/' + item['token'] + '/', 'installUrl': '/desktop-install/' + item['token'] + '/', 'name': item['name']}
 
-    def find_app(self, token, devices):
+    def find_app(self, token, devices, platform=None):
         if not re.fullmatch(r'[0-9a-f]{32}', token or ''):
             return None
         item = next((v for v in self.apps().values() if v.get('token') == token), None)
-        if not item or not any(d.get('id') == item.get('device') and (d.get('driver') in ('windows', 'macos') or (d.get('driver') == 'ssh' and not d.get('local') and self.state(d['id']).get('platform') == 'macos')) and d.get('enabled', True) for d in devices):
+        if not item:
+            return None
+        device = next((d for d in devices if d.get('id') == item.get('device')), None)
+        if not device or not device.get('enabled', True):
+            return None
+        if platform is None:
+            from .rdstream import card_platform
+            platform = card_platform
+        if platform(device) not in ('windows', 'macos'):
             return None
         return item
 

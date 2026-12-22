@@ -53,6 +53,7 @@ function FastDesktopPlugin({ p, device, reload, legacy }) {
         <Btn icon="trash" kind="danger" disabled={busy} onClick={revoke}>Отвязать компьютер</Btn>
       </div>
     </div> : null}
+    {!p.demo && (agent || (legacy && legacy.ready)) ? <DesktopAppInstall key={device.id} device={device} /> : null}
     {p.enabled && !agent ? <Btn kind="primary" onClick={() => setInvite(true)}>Подключить и скачать агент</Btn> : null}
     {invite ? <RemotePcInvite initialDevice={device.id} onClose={() => {setInvite(false); reload();}} /> : null}
     <div className="device-setup-note">Дополнительный доступ по SSH <a href={platform === 'macos' ? '/racklive-ssh-mac.zip' : '/racklive-ssh.ps1'} download>{platform === 'macos' ? 'Скачать помощник Mac (.zip)' : 'Скачать PowerShell-скрипт для администратора'}</a>

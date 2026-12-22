@@ -91,6 +91,9 @@ class Session:
         self.generation += 1
         gen = self.generation
         self._stop_source()
+        if self.agent.platform.name == 'macos' and self.approval is None:
+            from .maccapture import ensure_display
+            ensure_display()
         screens = self.agent.platform.screens()
         self.mon = max(0, min(self.mon, len(screens) - 1))
         self.screen = screens[self.mon]

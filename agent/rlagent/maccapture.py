@@ -2,6 +2,7 @@
 import ctypes
 import os
 import threading
+import subprocess
 import time
 
 cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
@@ -23,6 +24,26 @@ cf.CFStringCreateWithCString.argtypes = [P, ctypes.c_char_p, ctypes.c_uint32]; c
 io.CGImageDestinationCreateWithData.argtypes = [P, P, ctypes.c_size_t, P]; io.CGImageDestinationCreateWithData.restype = P
 io.CGImageDestinationAddImage.argtypes = [P, P, P]
 io.CGImageDestinationFinalize.argtypes = [P]; io.CGImageDestinationFinalize.restype = ctypes.c_bool
+
+def ensure_display():
+    """Wake a sleeping display only on an explicit desktop request, before sizing the stream."""
+    def available():
+        count = ctypes.c_uint32()
+        ids = (ctypes.c_uint32 * 16)()
+        return cg.CGGetActiveDisplayList(16, ids, ctypes.byref(count)) == 0 and count.value > 0
+    if available():
+        return
+    try:
+        # Temporary user activity assertion. No changes to power or lock preferences.
+        subprocess.run(['/usr/bin/caffeinate', '-u', '-t', '1'], timeout=3, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for _ in range(25):
+        if available():
+            return
+        time.sleep(.2)
+    raise RuntimeError('На Mac нет активного дисплея. Проверьте подключение и питание монитора.')
+
 
 def display_id(index):
     ids = (ctypes.c_uint32 * 16)(); count = ctypes.c_uint32()
@@ -57,6 +78,11 @@ class MacCaptureSource:
     def start(self):
         self.display = display_id(self.index)
         self.encoder.start()
+        self.assertion = None
+        try:
+            self.assertion = subprocess.Popen(['/usr/bin/caffeinate', '-d', '-w', str(os.getpid())])
+        except OSError:
+            self.log('Не удалось удержать дисплей включённым')
         self.thread = threading.Thread(target=self._feed, daemon=True)
         self.thread.start()
     def _feed(self):
@@ -79,6 +105,15 @@ class MacCaptureSource:
             except OSError: pass
     def events(self): return self.encoder.events()
     def stop(self):
-        self.dead.set(); self.encoder.stop()
+        self.dead.set()
+        assertion = getattr(self, 'assertion', None)
+        if assertion and assertion.poll() is None:
+            assertion.terminate()
+            try:
+                assertion.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                assertion.kill()
+                assertion.wait()
+        self.encoder.stop()
         if hasattr(self, 'thread'): self.thread.join(timeout=3)
     def last_error(self): return self.error or self.encoder.last_error()
