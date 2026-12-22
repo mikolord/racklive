@@ -35,7 +35,21 @@ with tempfile.TemporaryDirectory() as data, sync_playwright() as pw:
             page.goto(inv['url'])
             assert page.locator('a[download]').count()==3
             assert page.locator('#mac' if os=='Mac' else '#win').is_visible()
-            print(os,'card + join OK')
+            pair = {'code':inv['url'].split('code=')[1], 'info':{'os':'Darwin' if os=='Mac' else 'Windows'}}
+            assert api.call('/api/rdagent/enroll',pair,anon=True)[0]==200
+            page.goto(base+'/?device='+dev['id']+'&tab=plugins&plugin=fastdesktop')
+            revoke = page.get_by_text('Отвязать компьютер',exact=True)
+            revoke.click()
+            page.get_by_text('Отвязать компьютер?',exact=True).wait_for()
+            page.get_by_text('Отмена',exact=True).last.click()
+            assert any(a['device']==dev['id'] for a in api.call('/api/rdagent/status',{})[1]['agents'])
+            revoke.click()
+            with page.expect_response(lambda r:r.url==base+'/api/rdagent/revoke') as result:
+                page.get_by_text('Отвязать',exact=True).click()
+            assert result.value.ok
+            page.get_by_text('Подключить и скачать агент',exact=True).wait_for()
+            assert not any(a['device']==dev['id'] for a in api.call('/api/rdagent/status',{})[1]['agents'])
+            print(os,'card + join + cancel + revoke OK')
         for path,prefix in [('RackLiveAgent.exe',b'MZ'),('RackLiveAgent.zip',b'PK'),('racklive-ssh.ps1',b'#Requires'),('racklive-ssh.command',b'#!/bin/bash')]:
             with urllib.request.urlopen(base+'/'+path) as r: assert r.read().startswith(prefix),path
         assert not errors,errors

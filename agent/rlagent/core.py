@@ -76,6 +76,7 @@ class Session:
         self.watching = False
         self.lifecycle = threading.RLock()
         self.service_failures = 0
+        self.duplication_losses = 0
 
     def active(self):
         return not self.stop_event.is_set() and (self.approval is None or self.approval.active())
@@ -200,6 +201,7 @@ class Session:
                 self.frames += 1
                 if seq >= 30:
                     self.service_failures = 0
+                    self.duplication_losses = 0
                 self.agent.capture_fails.pop(self.mon, None)
                 self.bytes_out += len(frame)
                 self._stat()
@@ -215,6 +217,21 @@ class Session:
                             self.restart(expected_generation=gen)
                     else:
                         self.agent.send({'t': 'err', 'msg': source.last_error() or 'захват экрана остановился', 'fatal': True})
+                    return
+                # Desktop Duplication loses its handle when Windows switches desktops.
+                # Retain the session and its permissions, but never switch to a secure desktop.
+                if self.agent.platform.name == 'windows' and '887a0026' in (source.last_error() or '').lower():
+                    self.duplication_losses += 1
+                    if self.duplication_losses <= 2:
+                        if self.stop_event.wait(0.6) or gen != self.generation or not self.active():
+                            return
+                        if not self.agent.platform.locked():
+                            if self.duplication_losses == 2:
+                                self.agent.bad['ddagrab'] = time.time() + 900
+                                self.agent.capture.pop(self.mon, None)
+                            self.restart(expected_generation=gen)
+                            return
+                    self.agent.send({'t': 'err', 'msg': 'Windows сменила рабочий стол. Проверьте, что экран разблокирован, и подключитесь снова.', 'fatal': True})
                     return
                 if seq == 0 and self.agent.platform.locked():
                     self.agent.send({'t': 'err', 'msg': 'Компьютер заблокирован или показывает экран входа. Разблокируй его на самом ПК: с телефона экран входа и запросы UAC недоступны.', 'fatal': True})

@@ -185,7 +185,7 @@ async function connect(){
     $('name').textContent=(window.RL_DESKTOP_APP?.name||data.name||'Компьютер').replace(/^\s*\/(?:[a-z]{1,4}\/)?[a-z0-9а-яё-]+\s+/i,'')+' · Рабочий стол';
     const ws=(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/desktop/ws?t='+encodeURIComponent(data.ticket);
     let current;
-    if(engine==='stream'){const {default:RLStream}=await import('/vendor/rlstream/stream.js');current=new RLStream($('screen'),ws,{});}
+    if(engine==='stream'){const {default:RLStream}=await import('/vendor/rlstream/stream.js?v=2.66.5');current=new RLStream($('screen'),ws,{});}
     else current=new RFB($('screen'),ws,{credentials:{password:data.password},shared:true});
     let securityError='';rfb=current;
     // macOS offers Apple account authentication before classic VNC; this plugin stores only a VNC password.

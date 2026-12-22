@@ -123,6 +123,14 @@ class DropsAfterFrames(Dies):
         yield ('frame', True, 0, b'x' * 100)
     def last_error(self): return 'gdigrab failed to capture image (error 5)'
 
+class LostDuplication(DropsAfterFrames):
+    def last_error(self): return 'AcquireNextFrame failed: 887a0026'
+
+resumed, tries = run(lambda n: LostDuplication() if n == 1 else Works(), wait=1.6)
+check('Windows unlock resumes video in the same session', len(tries) == 2 and len(resumed.conn.bin) > 1 and not any('"fatal":true' in t for t in resumed.conn.text))
+bounded, tries = run(lambda n: LostDuplication(), wait=2)
+check('repeated DXGI losses avoid ddagrab and stop after two retries', len(tries) == 3 and 'ddagrab' in bounded.bad and sum('"fatal":true' in t for t in bounded.conn.text)==1)
+
 attempts = []
 def during_switch(*args):
     attempts.append(1)

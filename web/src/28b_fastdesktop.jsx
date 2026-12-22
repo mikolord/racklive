@@ -8,7 +8,7 @@ function FastDesktopPlugin({ p, device, reload, legacy }) {
   const call = (path, body) => api(path, { method: 'POST', body: body || {} });
   const agent = p.agent;
   const grant = async access => {
-    if (access && !await confirm({title: 'Разрешить помощь MCP?', text: 'Один сеанс до 10 минут для «' + device.name + '». ' + (access === 'control' ? 'Просмотр и управление.' : 'Только просмотр.') + ' Файл допуска конфиденциален. Сохраните его на компьютере оператора. Владелец подтвердит сеанс на своём компьютере.'})) return;
+    if (access && !await confirm('Один сеанс до 10 минут для «' + device.name + '». ' + (access === 'control' ? 'Просмотр и управление.' : 'Только просмотр.') + ' Файл допуска конфиденциален. Сохраните его на компьютере оператора. Владелец подтвердит сеанс на своём компьютере.', { title: 'Разрешить помощь MCP?' })) return;
     setBusy(true); setErr('');
     try {
       const result = await call('/api/rdagent/' + (access ? 'grant' : 'ungrant'), {deviceId: device.id, access});
@@ -24,7 +24,7 @@ function FastDesktopPlugin({ p, device, reload, legacy }) {
     catch (e) { setErr(e.message || String(e)); } finally { setBusy(false); }
   };
   const revoke = async () => {
-    if (!await confirm({ title: 'Отвязать компьютер?', text: 'Агент перестанет подключаться, быстрый рабочий стол этого компьютера закроется. Агент на самом компьютере лучше удалить командой uninstall.', ok: 'Отвязать', danger: true })) return;
+    if (!await confirm('Агент перестанет подключаться, быстрый рабочий стол этого компьютера закроется. Агент на самом компьютере лучше удалить командой uninstall.', { title: 'Отвязать компьютер?', ok: 'Отвязать', danger: true })) return;
     setBusy(true); setErr('');
     try { await call('/api/rdagent/revoke', { id: agent.id }); toast('Привязка удалена'); reload(); }
     catch (e) { setErr(e.message || String(e)); } finally { setBusy(false); }

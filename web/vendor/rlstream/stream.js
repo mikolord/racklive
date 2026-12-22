@@ -148,6 +148,8 @@ export default class RLStream extends EventTarget {
         case 'stat': this.stats.fps = m.fps; this.stats.kbps = m.kbps; this.stats.inputs = m.in; this.stats.inerr = m.inerr; return;
         case 'pong': if (Number.isFinite(m.n)) this.stats.rtt = Math.max(0, Math.round(performance.now()) % 2000000000 - m.n); return;
         case 'err':
+            // Older Windows agents report DXGI_ERROR_ACCESS_LOST as an FFmpeg trace.
+            if (/887a0026/i.test(m.msg || '')) m.msg = 'Windows сменила рабочий стол. Восстанавливаем изображение…';
             this.dispatchEvent(new CustomEvent('rlnotice', { detail: { text: m.msg || 'Ошибка агента', fatal: !!m.fatal } }));
             if (m.fatal) this._fail(m.msg || 'Агент остановил трансляцию');
             return;

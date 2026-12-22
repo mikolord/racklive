@@ -19,7 +19,7 @@ function RemotePcInvite({ onClose, initialDevice }) {
     catch (e) { setErr(e.message || String(e)); } finally { setBusy(false); }
   };
   const cancel = async iid => {
-    if (!await confirm({ title: 'Отменить приглашение?', text: 'Ссылка перестанет работать. Существующая карточка сохранится.', ok: 'Отменить', danger: true })) return;
+    if (!await confirm('Ссылка перестанет работать. Существующая карточка сохранится.', { title: 'Отменить приглашение?', ok: 'Отменить', danger: true })) return;
     try { await call('/api/rdagent/invite/cancel', { iid }); if (made && made.iid === iid) setMade(null); await load(); } catch (e) { setErr(e.message || String(e)); }
   };
   const fmt = t => new Date(t * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
